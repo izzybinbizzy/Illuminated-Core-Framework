@@ -65,6 +65,9 @@ namespace Core
 	[[nodiscard]] ManifestText::Version VersionNow();
 	// the parts built into this version, in the order they wake
 	[[nodiscard]] std::span<const ManifestText::Known> Parts();
+	// plugin load, once, before the interface opens: the [Mods] switches of Settings.ini read, so a mod that registers at its own
+	// post-load - which SKSE may send before the core's - finds its switch. Throws when the read does (every mod then stays on)
+	void ReadUserSwitches();
 	// post-load, main thread, once, before any hook of a part is written: the manifests and the switches file read, each line
 	// logged. Files only - nothing of the game's data is needed, and the hooks of that moment must know which parts are awake
 	void Look();
@@ -90,6 +93,14 @@ namespace Core
 	// a part's switch for the next game start: kept at once, written to Settings.ini by one main-thread task. Any thread; false for a
 	// part this core does not have
 	bool SetSwitch(std::string_view a_part, bool a_on);
+	// a mod that named itself to the plugin interface or the script functions (Settings.ini [Mods], by its name in any case):
+	// whether it may use the framework this session (as the file read at plugin load had it), and its switch for the next start.
+	// Any thread; a name the file does not hold is on
+	[[nodiscard]] bool UserRunsNow(std::string_view a_name);
+	[[nodiscard]] bool UserNextStart(std::string_view a_name);
+	// a mod's switch for the next game start: kept at once, written to Settings.ini by one main-thread task, the way SetSwitch is.
+	// Any thread
+	void SetUserSwitch(std::string_view a_name, bool a_on);
 
 	// ------------------------------------------------------------------ Lighting.cpp: the lighting the game draws with, read once
 	// data load, main thread, once, before anything reads it: GameLighting.h's one look, logged

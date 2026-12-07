@@ -112,6 +112,15 @@ namespace MenuStyle
 		PopTextWrapPos();
 	}
 
+	// a line the player must see (a settings file that could not be read): wrapped, in the warning red
+	inline void Warning(const char* a_text)
+	{
+		using namespace ImGuiMCP;
+		PushTextWrapPos(0.0f);
+		TextColored(kBad, "%s", a_text);
+		PopTextWrapPos();
+	}
+
 	// a hover tooltip on the item just drawn, wrapped to a readable width so a long one never runs past the screen
 	inline void Tip(const char* a_text)
 	{

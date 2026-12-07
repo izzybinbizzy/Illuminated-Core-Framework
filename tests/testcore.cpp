@@ -4,6 +4,7 @@
 //
 // The kernel's own game-free code, then the check sets the shared files ship (each ran once per carrying plugin before).
 
+#include "ApiRulesChecks.h"
 #include "ComposerChecks.h"
 #include "DimmerKeysChecks.h"
 #include "HookDispatchChecks.h"
@@ -19,6 +20,7 @@
 #include "NoteRingChecks.h"
 #include "Po3TweaksChecks.h"
 #include "RowParkChecks.h"
+#include "SettingsFileChecks.h"
 
 #include <algorithm>
 #include <array>
@@ -210,6 +212,20 @@ namespace
 		const auto                                                 back = Parse(text, kModules);
 		CHECK(back.problems.empty() && back.switches.size() == 3 && IsOn(back, "illuminated") && !IsOn(back, "wards") && IsOn(back, "creatures"));
 		CHECK(text.find('\t') == std::string::npos && text.find("you") == std::string::npos);
+		// the mods that named themselves: their own section, any name, any case; the parts' section never reads it and the other way
+		const auto users = ParseUsers("[Modules]\nwards = off\n[ mods ]\n  Glow Plus = OFF ; theirs\nother mod=on\nGLOW PLUS = on\nbroken\nx = maybe\n = on\n");
+		CHECK(users.switches.size() == 2 && !IsOn(users, "glow plus") && !IsOn(users, " Glow Plus ") && IsOn(users, "Other Mod") && IsOn(users, "unknown"));
+		CHECK(users.problems.size() == 4 && ItemAt(users.problems, 0) == "line 6: GLOW PLUS is written twice; the first stays");
+		CHECK(ItemAt(users.problems, 1) == "line 7: no = on this line" && ItemAt(users.problems, 2) == "line 8: x is neither on nor off; it stays on");
+		CHECK(ItemAt(users.problems, 3) == "line 9: no mod's name before the =");
+		CHECK(Parse("[Mods]\nwards = off\n", kModules).problems.empty() && IsOn(Parse("[Mods]\nwards = off\n", kModules), "wards"));
+		// both sections written read back the same; no [Mods] section while no mod named itself
+		const std::array<std::pair<std::string, bool>, 2> kUsers{ { { "Glow Plus", false }, { "Other Mod", true } } };
+		const auto                                        both = Text(kSaved, kUsers);
+		const auto                                        backUsers = ParseUsers(both);
+		CHECK(backUsers.problems.empty() && backUsers.switches.size() == 2 && !IsOn(backUsers, "Glow Plus") && IsOn(backUsers, "Other Mod"));
+		CHECK(Parse(both, kModules).problems.empty() && !IsOn(Parse(both, kModules), "wards") && text.find("[Mods]") == std::string::npos);
+		CHECK(ParseUsers("").switches.empty() && ParseUsers(text).switches.empty() && both.find("you") == std::string::npos);
 	}
 
 	void Surveys()
@@ -415,6 +431,7 @@ int main()
 	RunSet(ComposerChecks::Run, ComposerChecks::kCount, "the composer's checks ran the checks they name");
 	RunSet(LifecycleChecks::Run, LifecycleChecks::kCount, "the moments' checks ran the checks they name");
 	RunSet(ObjectRowsChecks::Run, ObjectRowsChecks::kCount, "the object-light library's checks ran the checks they name");
+	RunSet(ApiRulesChecks::Run, ApiRulesChecks::kCount, "the plugin interface's rules' checks ran the checks they name");
 	const int own = gChecks;
 	RunSet(RowParkChecks::Run, RowParkChecks::kCount, "the parking rule's checks ran the checks they name");
 	RunSet(NoteRingChecks::Run, NoteRingChecks::kCount, "the note ring's checks ran the checks they name");
@@ -422,11 +439,12 @@ int main()
 	RunSet(FloorLightChecks::Run, FloorLightChecks::kCount, "the Floor Light Fix's checks ran the checks they name");
 	RunSet(Po3TweaksChecks::Run, Po3TweaksChecks::kCount, "the Tweaks judge's checks ran the checks they name");
 	RunSet(AdvancedSettingsChecks::Run, AdvancedSettingsChecks::kCount, "the advanced file's checks ran the checks they name");
+	RunSet(SettingsFileChecks::Run, SettingsFileChecks::kCount, "the settings file reader's checks ran the checks they name");
 	const int shared = RowParkChecks::kCount + NoteRingChecks::kCount + EnbShaderLightsChecks::kCount + FloorLightChecks::kCount +
-	                   Po3TweaksChecks::kCount + AdvancedSettingsChecks::kCount;
-	// the six floor checks above are the test's own, counted with the shared sets' run here
+	                   Po3TweaksChecks::kCount + AdvancedSettingsChecks::kCount + SettingsFileChecks::kCount;
+	// the seven floor checks above are the test's own, counted with the shared sets' run here
 	const int ran = gChecks - own;
-	std::printf("testcore: %d checks, %d failed (%d of the kernel's own, %d from the shared check sets and their six floors, which name %d)\n",
+	std::printf("testcore: %d checks, %d failed (%d of the kernel's own, %d from the shared check sets and their seven floors, which name %d)\n",
 		gChecks, gFails, own, ran, shared);
 	return gFails ? 1 : 0;
 }

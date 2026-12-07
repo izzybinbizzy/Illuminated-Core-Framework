@@ -10,7 +10,8 @@ The kernel only. It loads, reads the manifests and its own settings file, finds 
 load (Community Shaders, ENB or Vanilla), shows its menu section and answers DevBench. It carries the hook table every part will
 share (no hook is written while no part asks for one), the dimmer's keys, the light composer and the object-light library's
 data reader (all tested off the game), and its testing build a test part that tries the engine's own light dimmer on the game's
-casting light and on one light of its own, with a slider, through DevBench. No mod's
+casting light and on one light of its own, with a slider, through DevBench. It also carries the interface for other mods
+(Papyrus and SKSE plugins, below). No mod's
 part is built in yet: Illuminated - Spell Lighting NG, RELight - Spell Lighting NG, Illuminated - Creature Lighting NG,
 Illuminated - Soul Gem Hub and Dynamic Wards each still ship a plugin of its own, and each moves in here in turn. Nothing here is
 released.
@@ -22,8 +23,8 @@ released.
 - A part stays off, and is named in ONE message box at the main menu, on the menu's Problems found page and in
   `IlluminatedCore.log`, when its file is broken, when this core does not have the part, when the data is older than this core
   runs or needs a newer core, when one mod is installed twice, or when two mods that light the same spells are both installed.
-- A switch per part on the menu's Installed page, kept in `SKSE\Plugins\IlluminatedCore\Settings.ini`; a change takes hold from
-  the next game start.
+- A switch per part, and one per mod using the interface, on the menu's Installed page, kept in
+  `SKSE\Plugins\IlluminatedCore\Settings.ini`; a change takes hold from the next game start.
 - With no mod installed it runs nothing: no hook, no event sink, no task.
 
 ## A manifest
@@ -49,6 +50,19 @@ the author.
 
 ## Settings
 SKSE Menu Framework > Illuminated Core Framework, saved to `Data\SKSE\Plugins\IlluminatedCore\Settings.ini`.
+
+## For other mods
+Three ways in, each kept working across versions (the wiki has every format and call):
+- Data files: a manifest of the mod's own, plus the data format of the part it uses.
+- Papyrus: `papyrus/IlluminatedCore.psc` (compiled `papyrus/Scripts/IlluminatedCore.pex`) - the core's version, the lighting
+  found, whether a part is awake, shares, and the core's moments as the mod event `IlluminatedCore_Moment`.
+  `papyrus/IlluminatedCoreExample.psc` is a small working example.
+- SKSE plugins: copy `src/IlluminatedCoreAPI.h` (MIT, the only file of this repository under that licence) and ask for the
+  interface through the export `IlluminatedCore_RequestPluginAPI` at SKSE's post-load message; the header checks the version and
+  size it gets back. The rules every call is held to are in `src/ApiRules.h`, tested in `tests/testcore.cpp`.
+The light calls are part of the interface already and answer "not yet" until the object-light library is built in.
+Every mod that names itself to the interface is listed by name and author on the menu's Installed page under "Mods using the
+framework", with its own switch (`[Mods]` in `Settings.ini`), and in DevBench's `inspect kind=illuminatedcore` as `users`.
 
 ## Building
 `build.bat` (git, xmake 3 and the Visual Studio C++ tools): CommonLib at the pinned commit, the DLL, then the off-game tests

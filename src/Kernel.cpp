@@ -63,6 +63,9 @@ namespace Core
 			std::mutex                                     lock;
 			std::shared_ptr<const SurveyText::Survey>      survey{ std::make_shared<const SurveyText::Survey>() };
 			std::vector<std::pair<std::string_view, bool>> switches;
+			// the [Mods] switches: as the file had them at this start (what runs now), and as the next start will have them
+			SwitchesText::Users usersAtStart;
+			SwitchesText::Users users;
 			// the one box's text, kept from the survey until the game can show it
 			std::string box;
 			bool        saveQueued{ false };
@@ -154,7 +157,7 @@ namespace Core
 				auto&            state = Get();
 				std::scoped_lock l{ state.lock };
 				state.saveQueued = false;
-				text = SwitchesText::Text(state.switches);
+				text = SwitchesText::Text(state.switches, state.users.switches);
 			}
 			const std::string tmp = std::string(kSwitches) + ".tmp";
 			std::error_code   ec;
@@ -221,6 +224,23 @@ namespace Core
 			}
 			return survey;
 		}
+	}
+
+	void ReadUserSwitches()
+	{
+		SwitchesText::Users users;
+		const auto          read = FileText(kSwitches);
+		// a UTF-16 file reads as every mod on, the way the survey takes it as a file that could not be read
+		if (read && !SwitchesText::Wide(*read)) {
+			users = SwitchesText::ParseUsers(*read);
+		}
+		for (const auto& problem : users.problems) {
+			SKSE::log::warn("Settings.ini [Mods] {}", problem);
+		}
+		auto&            state = Get();
+		std::scoped_lock l{ state.lock };
+		state.usersAtStart = users;
+		state.users = std::move(users);
 	}
 
 	void Look()
@@ -309,8 +329,35 @@ namespace Core
 		return state.switches;
 	}
 
+	namespace
+	{
+		// a switch was moved (under the lock): the file is written by one main-thread task, unless one is queued already or the file
+		// could not be read at the start - it holds switches this session never saw, and is not written over. True when a task is
+		// to be queued by the caller, outside the lock
+		[[nodiscard]] bool NeedsSave(State& a_state)
+		{
+			if (a_state.saveQueued || a_state.survey->switchesUnread) {
+				return false;
+			}
+			a_state.saveQueued = true;
+			return true;
+		}
+
+		// the menu draws on the render thread and DevBench answers on its own: the file is written by one main-thread task
+		void QueueSave()
+		{
+			if (!Later("switches save", []() { SaveSwitches(); })) {
+				auto&            state = Get();
+				std::scoped_lock l{ state.lock };
+				state.saveQueued = false;
+				SKSE::log::warn("switches: the change could not reach the main thread - it is kept for this session but not saved");
+			}
+		}
+	}
+
 	bool SetSwitch(std::string_view a_part, bool a_on)
 	{
+		bool save = false;
 		{
 			auto&            state = Get();
 			std::scoped_lock l{ state.lock };
@@ -319,19 +366,46 @@ namespace Core
 				return false;
 			}
 			it->second = a_on;
-			// a file that could not be read at the start holds switches this session never saw: it is not written over
-			if (state.saveQueued || state.survey->switchesUnread) {
-				return true;
-			}
-			state.saveQueued = true;
+			save = NeedsSave(state);
 		}
-		// the menu draws on the render thread and DevBench answers on its own: the file is written by one main-thread task
-		if (!Later("switches save", []() { SaveSwitches(); })) {
-			auto&            state = Get();
-			std::scoped_lock l{ state.lock };
-			state.saveQueued = false;
-			SKSE::log::warn("switches: the change could not reach the main thread - it is kept for this session but not saved");
+		if (save) {
+			QueueSave();
 		}
 		return true;
+	}
+
+	bool UserRunsNow(std::string_view a_name)
+	{
+		auto&            state = Get();
+		std::scoped_lock l{ state.lock };
+		return SwitchesText::IsOn(state.usersAtStart, a_name);
+	}
+
+	bool UserNextStart(std::string_view a_name)
+	{
+		auto&            state = Get();
+		std::scoped_lock l{ state.lock };
+		return SwitchesText::IsOn(state.users, a_name);
+	}
+
+	void SetUserSwitch(std::string_view a_name, bool a_on)
+	{
+		bool save = false;
+		{
+			auto&            state = Get();
+			std::scoped_lock l{ state.lock };
+			const auto       name = SwitchesText::Trim(a_name);
+			auto&            lines = state.users.switches;
+			const auto       it = std::ranges::find_if(lines, [name](const auto& a_line) { return SwitchesText::Same(a_line.first, name); });
+			if (it != lines.end()) {
+				it->second = a_on;
+			} else {
+				lines.emplace_back(std::string(name), a_on);
+			}
+			save = NeedsSave(state);
+		}
+		if (save) {
+			QueueSave();
+		}
 	}
 }

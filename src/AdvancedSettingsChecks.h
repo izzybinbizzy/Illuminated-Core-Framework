@@ -31,7 +31,7 @@ namespace AdvancedSettingsChecks
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
 	// the checks each call makes (raise them when checks are added)
-	inline constexpr int kCount = 35;
+	inline constexpr int kCount = 39;
 	inline constexpr int kTableCount = 5;
 	inline constexpr int kShippedCount = 2;
 
@@ -59,6 +59,17 @@ namespace AdvancedSettingsChecks
 		{
 			std::ofstream out(a_path, std::ios::binary | std::ios::trunc);
 			out << a_text;
+		}
+
+		// text as UTF-16 little-endian with its mark, as Notepad's "Unicode" saves it (ASCII text only)
+		[[nodiscard]] inline std::string Wide(std::string_view a_text)
+		{
+			std::string out("\xFF\xFE", 2);
+			for (const char c : a_text) {
+				out.push_back(c);
+				out.push_back('\0');
+			}
+			return out;
 		}
 
 		// a stream whose text ends in a read that breaks: the next read after its text throws, which the stream reads as a failure
@@ -130,16 +141,21 @@ namespace AdvancedSettingsChecks
 		// a missing value: the rest read, the file written again
 		const auto part = ReadText("[Lights]\nCount=2\nSwing=0\n");
 		ADVANCED_CHECK(!part.complete && part.read == 2 && part.values[2] == 4.0f && !part.failed);
-		// a read that breaks off part way (a stream whose next read throws): failed, so the file is never written over
+		// a read that breaks off part way (a stream whose next read throws): failed, so the file is never written over and none of it is used
 		{
 			Detail::BreaksAfter broken("[Lights]\nCount=3\n");
 			std::istream        in(&broken);
 			const auto          r = AdvancedSettings::Read(in, kSample);
-			ADVANCED_CHECK(r.failed && !r.complete && r.values[0] == 3.0f && !r.warnings.empty());
+			ADVANCED_CHECK(r.failed && !r.complete && r.values == defaults && !r.warnings.empty());
 		}
-		// a line far past any setting's, and a file of nonsense: the first fails, the second names at most kMostWarnings and one more
-		const auto longLine = ReadText("[Lights]\n" + std::string(AdvancedSettings::kMostLineChars + 1, 'x') + "\n");
-		ADVANCED_CHECK(longLine.failed && !longLine.complete && longLine.warnings.size() == 1);
+		// a line of any length is read (no cap hides a file); a file of nonsense names at most kMostWarnings and one more
+		const auto longLine = ReadText("[Lights]\nCount=" + std::string(5000, '0') + "7\n");
+		ADVANCED_CHECK(!longLine.failed && longLine.values[0] == 7.0f && longLine.read == 1);
+		// UTF-16 ("Unicode") is read like UTF-8; a zero byte inside UTF-8 text is no text: failed, nothing of it used, never written over
+		const auto wide = ReadText(Detail::Wide("[Lights]\r\nCount=3\r\nSwing=0.5\r\n[Fade]\r\nSeconds=2\r\n"));
+		ADVANCED_CHECK(!wide.failed && wide.complete && wide.values[0] == 3.0f && wide.values[1] == 0.5f && wide.values[2] == 2.0f);
+		const auto zero = ReadText(std::string("[Lights]\nCount=3\nSwing\0=1\n", 26));
+		ADVANCED_CHECK(zero.failed && !zero.complete && zero.values == defaults && zero.warnings.size() == 1);
 		std::string nonsense = "[Lights]\n";
 		for (int i = 0; i < 100; ++i) {
 			nonsense += "Nope" + std::to_string(i) + "=1\n";
@@ -199,18 +215,21 @@ namespace AdvancedSettingsChecks
 		const auto locked = AdvancedSettings::Load(dir, "A Mod", kSample, wrote);
 		ADVANCED_CHECK(!wrote && locked.failed && std::filesystem::is_directory(main) &&
 					   std::ranges::any_of(locked.warnings, [](const std::string& a_w) { return a_w.find("could not be read") != std::string::npos; }));
-		// a shipped file with a line no settings file has: not read whole, so not written over
+		// the file not read is named for the menu, and only that one
+		ADVANCED_CHECK(locked.unread == std::vector<std::string>{ main.filename().string() });
+		// a shipped file a player saved as UTF-16 ("Unicode"): its values are read, and a whole one is left as it is
 		std::filesystem::remove(main, ec);
-		const auto oddText = std::string("[Lights]\nCount=") + std::string(AdvancedSettings::kMostLineChars + 1, '7') + "\n";
-		Detail::Put(main, oddText);
-		const auto huge = AdvancedSettings::Load(dir, "A Mod", kSample, wrote);
-		ADVANCED_CHECK(!wrote && huge.failed && Detail::FileText(main) == oddText);
+		const auto wideText = Detail::Wide("[Lights]\r\nCount=3\r\nSwing=0.5\r\n[Fade]\r\nSeconds=2\r\n");
+		Detail::Put(main, wideText);
+		const auto wideFile = AdvancedSettings::Load(dir, "A Mod", kSample, wrote);
+		ADVANCED_CHECK(!wrote && !wideFile.failed && wideFile.values[0] == 3.0f && wideFile.values[1] == 0.5f && Detail::FileText(main) == wideText);
 		// a Custom file that cannot be read: named, its values stay out, the shipped file's stand
 		Detail::Put(main, AdvancedSettings::Text("A Mod", kSample, values));
 		std::filesystem::remove(custom, ec);
 		std::filesystem::create_directory(custom, ec);
 		const auto mineLocked = AdvancedSettings::Load(dir, "A Mod", kSample, wrote);
 		ADVANCED_CHECK(!wrote && mineLocked.failed && mineLocked.values == std::vector<float>(values.begin(), values.end()) && mineLocked.warnings.size() == 1);
+		ADVANCED_CHECK(mineLocked.unread == std::vector<std::string>{ custom.filename().string() } && wideFile.unread.empty());
 		std::filesystem::remove_all(dir, ec);
 		ADVANCED_CHECK(!ec);
 	}

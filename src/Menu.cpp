@@ -3,7 +3,8 @@
 // GPL-3.0-or-later; see the LICENSE file.
 //
 // The SKSE Menu Framework section "Illuminated Core Framework": the Installed page (each installed mod, its version, whether its part
-// runs, and its switch for the next game start) and the Problems found page (every line the box at the main menu listed).
+// runs, and its switch for the next game start; then every mod that named itself to the plugin interface or the script functions,
+// with its author and its own switch) and the Problems found page (every line the box at the main menu listed).
 // Each mod's own pages join this section in a folder of the mod's name when its part is built in.
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -14,6 +15,8 @@
 #	define NOMINMAX
 #endif
 #include "Kernel.h"
+
+#include "Api.h"
 
 // SKSE Menu Framework's own header (theirs, MIT): its warnings are not ours, and ours are errors (xmake.lua) - under MSVC and
 // under clang-cl, which checks every file too
@@ -82,6 +85,38 @@ namespace Core
 			}
 		}
 
+		// every mod that uses the framework through its plugin interface or its script functions, as it named itself, each with its
+		// own switch for the next game start
+		void RenderUsers(bool a_unread)
+		{
+			const auto users = Api::Callers();
+			if (users.empty()) {
+				return;
+			}
+			Header(Icon::kList, T("Mods using the framework"));
+			int index = 0;
+			for (const auto& user : users) {
+				const auto label = user.author.empty() ? user.name : Fill(T("{} by {}"), user.name, user.author);
+				// its own id, apart from the parts' rows above
+				const ScopedID id{ 10000 + index++ };
+				bool           on = UserNextStart(user.name);
+				if (Checkbox(label.c_str(), &on)) {
+					SetUserSwitch(user.name, on);
+				}
+				MenuStyle::Tip(T("Off, this mod cannot use Illuminated Core Framework. A change takes hold from the next game start."));
+				if (on == user.off) {
+					SameLine(0.0f, 12.0f);
+					if (a_unread) {
+						TextColored(MenuStyle::kBad, "%s", T("not saved: Settings.ini could not be read"));
+					} else {
+						TextColored(kMuted, "%s", on ? T("on from the next game start") : T("off from the next game start"));
+					}
+				}
+				SameLine(0.0f, 12.0f);
+				TextColored(kMuted, "%s", user.off ? T("switched off") : T("runs"));
+			}
+		}
+
 		void RenderInstalled()
 		{
 			MenuStyle::gTheme = MenuStyle::MakeTheme(kCandleGold);
@@ -95,6 +130,7 @@ namespace Core
 				// nothing installed, or files that could not be used: the second is sent on to the page that says why
 				MenuStyle::Note(survey->filesFound ? T("No mod's part runs. What was wrong when the game started is on the Problems found page.") :
 													 T("No mod that needs Illuminated Core Framework is installed. Nothing runs."));
+				RenderUsers(survey->switchesUnread);
 				return;
 			}
 			int index = 0;
@@ -126,6 +162,7 @@ namespace Core
 				SameLine(0.0f, 12.0f);
 				TextColored(row.state == SurveyText::State::kStaysOff ? MenuStyle::kBad : kMuted, "%s", StateWords(row.state));
 			}
+			RenderUsers(survey->switchesUnread);
 		}
 
 		void RenderProblems()

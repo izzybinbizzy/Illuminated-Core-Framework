@@ -24,12 +24,15 @@
 //   ObjectRows.h     game-free: the object-light library's rows, lookups and choices     Lighting.cpp  the lighting, read once
 //   Probe.cpp        the test part, in the testing build only: DevBench tries the engine routes on the game's own lights
 //   Menu.cpp         the SKSE Menu Framework section     DevBench.cpp  DevBench's inspect and control (optional)
+//   Api.h, Api.cpp   the way in for other mods: the plugin interface's table (IlluminatedCoreAPI.h, the header other authors
+//                    build on) and the script functions (IlluminatedCore.psc); ApiRules.h the game-free rules every call is judged by
 //   SKSEMenuFramework.h, DevBenchAPI.*  those mods' own files; the other shared files (master: Tools\Shared Plugin Code)
 //                    are named in THIRD-PARTY NOTICES and the README
 //   tests\testcore.cpp  the off-game tests of the game-free files and of the shared check sets
 
 #include "Kernel.h"
 
+#include "Api.h"
 #include "Hooks.h"
 #include "RuntimeGuard.h"
 #include "Translation.h"
@@ -58,6 +61,8 @@ namespace
 			// every plugin's post-load call is done too: a handler another plugin adds at its own post-load (an API caller loaded
 			// after the core) is in before the seal, and a row written now lands outside a hook another author wrote at load or
 			// post-load
+			// the hook-time calls of the plugin interface close first: a handler asked for after this would miss the rows
+			Core::Api::Seal();
 			Core::Guarded("the hooks of post-load", []() { Core::Hooks::WriteAtPostLoad(); });
 			break;
 		case SKSE::MessagingInterface::kDataLoaded:
@@ -65,12 +70,20 @@ namespace
 			Core::Guarded("the lighting", []() { Core::ReadLighting(); });
 			Core::Guarded("the box at data load", []() { Core::TellPlayer(); });
 			Core::Guarded("the translation file", []() { SKSE::log::info("{}", Translation::Load("IlluminatedCore")); });
-			Core::Guarded("the menu section", []() { Core::RegisterMenu(); });
+			// the names given to SKSE Menu Framework come from the translator, which Load's own main-thread task reads first
+			Translation::WhenReady([]() { Core::Guarded("the menu section", []() { Core::RegisterMenu(); }); });
+			// other mods' light calls are taken from here on
+			Core::Api::DataReady();
 			Core::Tell(Moment::kDataLoad, true);
+			Core::Guarded("the plugin interface at data load", []() { Core::Api::Heard(Moment::kDataLoad, true); });
 			// the parts' data-load handlers are in: the rows of this moment are written
 			Core::Guarded("the hooks of data load", []() { Core::Hooks::WriteAtDataLoad(); });
-			// what has to see every other plugin's data-load work runs one main-thread task later; no task with no part awake
-			if (Core::AnyAwake() && !Core::Later("after every plugin's data load", []() { Core::Tell(Moment::kAfterAllPlugins, true); })) {
+			// what has to see every other plugin's data-load work runs one main-thread task later; no task with no part awake and no
+			// mod that named itself to the plugin interface
+			if ((Core::AnyAwake() || Core::Api::Wanted()) && !Core::Later("after every plugin's data load", []() {
+					Core::Tell(Moment::kAfterAllPlugins, true);
+					Core::Api::Heard(Moment::kAfterAllPlugins, true);
+				})) {
 				SKSE::log::warn("the moment after every plugin's data load could not be queued: the parts' work there did not run");
 			}
 			break;
@@ -79,16 +92,19 @@ namespace
 			Core::Guarded("the test part's trials", []() { Core::ProbeForget(); });
 #endif
 			Core::Tell(Moment::kPreLoadGame, true);
+			Core::Guarded("the plugin interface before a load", []() { Core::Api::Heard(Moment::kPreLoadGame, true); });
 			break;
 		case SKSE::MessagingInterface::kNewGame:
 #ifdef CORE_PROBE
 			Core::Guarded("the test part's trials", []() { Core::ProbeForget(); });
 #endif
 			Core::Tell(Moment::kNewGame, true);
+			Core::Guarded("the plugin interface at a new game", []() { Core::Api::Heard(Moment::kNewGame, true); });
 			break;
 		case SKSE::MessagingInterface::kPostLoadGame:
 			// SKSE hands the save's own verdict in the message's data: nothing there is a load that failed
 			Core::Tell(Moment::kPostLoadGame, a_message->data != nullptr);
+			Core::Guarded("the plugin interface after a load", [a_message]() { Core::Api::Heard(Moment::kPostLoadGame, a_message->data != nullptr); });
 			break;
 		default:
 			break;
@@ -132,6 +148,18 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	if (!messaging || !messaging->RegisterListener(OnMessage)) {
 		try {
 			SKSE::log::critical("SKSE's messages could not be listened to: no part of the core runs this session");
+		} catch (...) {
+		}
+	}
+	// each mod's own switch first: a mod may register at its post-load before the core's survey runs
+	Core::Guarded("the switches of the mods using the framework", []() { Core::ReadUserSwitches(); });
+	// the way in for other mods: the main thread taken here, the table handed out from now on, and the script functions given
+	// to the game's script engine (each call checks what moment it came at; nothing runs until a mod calls)
+	Core::Api::Open();
+	const auto* papyrus = SKSE::GetPapyrusInterface();
+	if (!papyrus || !papyrus->Register(Core::Api::RegisterPapyrus)) {
+		try {
+			SKSE::log::error("the IlluminatedCore script functions could not be given to the game: scripts that call them stop there");
 		} catch (...) {
 		}
 	}

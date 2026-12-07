@@ -2,7 +2,8 @@
 // Copyright (C) 2026 izzydoingit
 // GPL-3.0-or-later; see the LICENSE file.
 //
-// SKSE\Plugins\IlluminatedCore\Settings.ini, section [Modules], one line per part: `illuminated = on`. The menu's Installed
+// SKSE\Plugins\IlluminatedCore\Settings.ini, section [Modules], one line per part: `illuminated = on`; section [Mods], one line per
+// mod that uses the plugin interface or the script functions: `Some Mod = off`. The menu's Installed
 // page writes it; a player whose menu does not open edits it by hand. A switch takes hold from the next game start. Read the way
 // people edit a file: a byte order mark, any case, spaces, notes after ; or #. Nothing of the game in here (tests\testcore.cpp).
 
@@ -129,14 +130,85 @@ namespace SwitchesText
 		return it == a_read.switches.end() || it->second;
 	}
 
-	// the whole file, every part with its switch
-	[[nodiscard]] inline std::string Text(std::span<const std::pair<std::string_view, bool>> a_switches)
+	// section [Mods]: one line per mod that named itself to the plugin interface or the script functions, `Some Mod = off`. Any
+	// name is taken (the interface judges names when they come); each name once, in the file's order
+	struct Users
+	{
+		std::vector<std::pair<std::string, bool>> switches{};
+		std::vector<std::string>                  problems{};
+	};
+
+	[[nodiscard]] inline Users ParseUsers(std::string_view a_text)
+	{
+		Users       out;
+		bool        ours = false;
+		std::size_t number = 0;
+		if (a_text.starts_with("\xEF\xBB\xBF")) {
+			a_text.remove_prefix(3);
+		}
+		while (!a_text.empty()) {
+			const auto end = a_text.find('\n');
+			auto       line = a_text.substr(0, end);
+			a_text.remove_prefix(end == std::string_view::npos ? a_text.size() : end + 1);
+			++number;
+			line = Trim(line.substr(0, line.find_first_of(";#")));
+			if (line.empty()) {
+				continue;
+			}
+			if (line.front() == '[' && line.back() == ']') {
+				ours = Same(Trim(line.substr(1, line.size() - 2)), "Mods");
+				continue;
+			}
+			if (!ours) {
+				continue;
+			}
+			const auto eq = line.find('=');
+			if (eq == std::string_view::npos) {
+				out.problems.push_back(std::format("line {}: no = on this line", number));
+				continue;
+			}
+			const auto key = Trim(line.substr(0, eq));
+			const auto answer = OnOff(Trim(line.substr(eq + 1)));
+			if (key.empty()) {
+				out.problems.push_back(std::format("line {}: no mod's name before the =", number));
+				continue;
+			}
+			if (!answer) {
+				out.problems.push_back(std::format("line {}: {} is neither on nor off; it stays on", number, key));
+				continue;
+			}
+			if (std::ranges::any_of(out.switches, [key](const auto& a_line) { return Same(a_line.first, key); })) {
+				out.problems.push_back(std::format("line {}: {} is written twice; the first stays", number, key));
+				continue;
+			}
+			out.switches.emplace_back(std::string(key), *answer);
+		}
+		return out;
+	}
+
+	// a mod is on unless the file switches it off; its name in any case, spaces around it left out
+	[[nodiscard]] inline bool IsOn(const Users& a_users, std::string_view a_name) noexcept
+	{
+		const auto name = Trim(a_name);
+		const auto it = std::ranges::find_if(a_users.switches, [name](const auto& a_line) { return Same(a_line.first, name); });
+		return it == a_users.switches.end() || it->second;
+	}
+
+	// the whole file, every part with its switch, then every mod that named itself with its own
+	[[nodiscard]] inline std::string Text(std::span<const std::pair<std::string_view, bool>> a_switches,
+		std::span<const std::pair<std::string, bool>> a_users = {})
 	{
 		std::string out =
 			"; Illuminated Core Framework - which parts run. Read when the game starts; a change takes hold from the next start.\n"
 			"; Each line: the part's name, then on or off. The same switches are on the menu's Installed page.\n\n[Modules]\n";
 		for (const auto& [module, on] : a_switches) {
 			out += std::format("{} = {}\n", module, on ? "on" : "off");
+		}
+		if (!a_users.empty()) {
+			out += "\n; Each mod that uses the framework through its plugin interface or script functions, then on or off.\n[Mods]\n";
+			for (const auto& [name, on] : a_users) {
+				out += std::format("{} = {}\n", name, on ? "on" : "off");
+			}
 		}
 		return out;
 	}

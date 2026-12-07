@@ -4,13 +4,16 @@
 //
 // DevBench, when it is in the load order (it is optional; nothing here runs without it):
 //   inspect kind=illuminatedcore   the core's version, the parts built in, every installed mod with its version and state, each
-//                                  part's switch for the next game start, every problem line of this start, and the hook table:
+//                                  part's switch for the next game start, every problem line of this start, every mod using the
+//                                  framework through its script functions or plugin interface, and the hook table:
 //                                  each handler's part, whether it is armed, how often it ran and what a run cost
-//   illuminatedcore.control        action = switch (part + value: that part's switch, the way the menu's Installed page sets it),
+//   illuminatedcore.control        action = switch (part + value: that part's switch, or a listed mod's by its name, the way the
+//                                  menu's Installed page sets it),
 //                                  meter (value 1 on, 0 off: the hook table times every handler that runs), resetcounts
 
 #include "Kernel.h"
 
+#include "Api.h"
 #include "DevBenchGlue.h"
 #include "Hooks.h"
 
@@ -26,10 +29,10 @@ namespace Core
 		constexpr const char* kKey = "illuminatedcore";
 
 		constexpr const char* kDescriptor =
-			R"json({"description":"Illuminated Core Framework (one plugin for every Illuminated mod): its version, the lighting it found at data load (lighting: Community Shaders, ENB or Vanilla; lightingRead false before data load; inverseSquare and lightLimitFix as every light of the core is dressed by), the parts built into it, every installed mod's manifest with its data version and whether its part runs this session (runs, switched off, stays off), each part's switch for the next game start, every problem line found when the game started (the same lines as its message box, its Problems found page and IlluminatedCore.log), how many game functions hold a hook of the core (hookRowsWritten: 0 while no part needs one), and the hook table (hooks: per slot whether it is written and metered, and each handler in the order it runs with its part, when = before or after the game's own call, armed, runs since the last resetcounts, and usAvg / usMax in microseconds, both 0 until illuminatedcore.control action=meter switched the meter on). Read only.","inputSchema":{"type":"object","properties":{}},"readOnly":true})json";
+			R"json({"description":"Illuminated Core Framework (one plugin for every Illuminated mod): its version, the lighting it found at data load (lighting: Community Shaders, ENB or Vanilla; lightingRead false before data load; inverseSquare and lightLimitFix as every light of the core is dressed by), the parts built into it, every installed mod's manifest with its data version and whether its part runs this session (runs, switched off, stays off), each part's switch for the next game start, every problem line found when the game started (the same lines as its message box, its Problems found page and IlluminatedCore.log), every mod that named itself through the script functions or the plugin interface (users: name, author, runs this session and switchNextStart, in the order they came), how many game functions hold a hook of the core (hookRowsWritten: 0 while no part needs one), and the hook table (hooks: per slot whether it is written and metered, and each handler in the order it runs with its part, when = before or after the game's own call, armed, runs since the last resetcounts, and usAvg / usMax in microseconds, both 0 until illuminatedcore.control action=meter switched the meter on). Read only.","inputSchema":{"type":"object","properties":{}},"readOnly":true})json";
 
 		constexpr const char* kTool =
-			R"json({"description":"Illuminated Core Framework: action=switch sets one part's switch the way the menu's Installed page does (part = its id as inspect kind=illuminatedcore lists it under parts, value 1 on or 0 off); it is saved to Settings.ini and takes hold from the next game start; the reply is every part's switch after the change. action=meter (value 1 on or 0 off) has the hook table time every handler that runs: off, a running handler pays one read; a slot nobody armed never reaches the meter. action=resetcounts puts every handler's runs and times back to 0. Both reply with the hook table after the change. Read state with inspect kind=illuminatedcore.","inputSchema":{"type":"object","properties":{"action":{"type":"string","enum":["switch","meter","resetcounts"]},"part":{"type":"string"},"value":{"type":"number"}},"required":["action"]}})json";
+			R"json({"description":"Illuminated Core Framework: action=switch sets one part's switch the way the menu's Installed page does (part = its id as inspect kind=illuminatedcore lists it under parts, or the name of a mod listed under users; value 1 on or 0 off); it is saved to Settings.ini and takes hold from the next game start; the reply is every part's switch after the change. action=meter (value 1 on or 0 off) has the hook table time every handler that runs: off, a running handler pays one read; a slot nobody armed never reaches the meter. action=resetcounts puts every handler's runs and times back to 0. Both reply with the hook table after the change. Read state with inspect kind=illuminatedcore.","inputSchema":{"type":"object","properties":{"action":{"type":"string","enum":["switch","meter","resetcounts"]},"part":{"type":"string"},"value":{"type":"number"}},"required":["action"]}})json";
 
 		[[nodiscard]] const char* StateName(SurveyText::State a_state)
 		{
@@ -70,6 +73,16 @@ namespace Core
 			return out;
 		}
 
+		// the mods that named themselves through the script functions or the plugin interface (the list is copied under its lock)
+		[[nodiscard]] json UsersJson()
+		{
+			json out = json::array();
+			for (const auto& user : Api::Callers()) {
+				out.push_back({ { "name", user.name }, { "author", user.author }, { "runs", !user.off }, { "switchNextStart", UserNextStart(user.name) } });
+			}
+			return out;
+		}
+
 		// the survey is made once at post-load and never changed after: read as it is, on DevBench's own thread
 		[[nodiscard]] json StateNow()
 		{
@@ -86,7 +99,7 @@ namespace Core
 			const auto lighting = LightingNow();
 			return json{ { "version", ManifestText::Shown(VersionNow()) }, { "lighting", lighting.name }, { "lightingRead", lighting.read },
 				{ "inverseSquare", lighting.inverseSquare }, { "lightLimitFix", lighting.lightLimitFix }, { "parts", std::move(parts) }, { "installed", std::move(rows) },
-				{ "switchesNextStart", SwitchesJson() }, { "settingsFileUnread", survey->switchesUnread }, { "problems", survey->problems },
+				{ "switchesNextStart", SwitchesJson() }, { "settingsFileUnread", survey->switchesUnread }, { "problems", survey->problems }, { "users", UsersJson() },
 				{ "hookRowsWritten", Hooks::WrittenCount() }, { "hooks", HooksJson() } };
 		}
 
@@ -126,11 +139,20 @@ namespace Core
 				return DevBenchGlue::Refusal("switch needs a number value: 1 on, 0 off");
 			}
 			if (!SetSwitch(part, *value != 0.0)) {
-				json known = json::array();
+				// not a part: a mod that named itself to the plugin interface or the script functions, by its name
+				json       known = json::array();
+				const auto users = Api::Callers();
+				for (const auto& user : users) {
+					if (SwitchesText::Same(user.name, part)) {
+						SetUserSwitch(user.name, *value != 0.0);
+						return json{ { "ok", true }, { "mod", user.name }, { "saved", !SurveyNow()->switchesUnread }, { "users", UsersJson() } };
+					}
+					known.push_back(user.name);
+				}
 				for (const auto& each : Parts()) {
 					known.push_back(std::string(each.id));
 				}
-				return DevBenchGlue::Refusal("no part '" + part + "' in this core", std::move(known));
+				return DevBenchGlue::Refusal("no part or mod '" + part + "' in this core", std::move(known));
 			}
 			// a Settings.ini that could not be read at the start is never written over: the switch then holds for this session only
 			return json{ { "ok", true }, { "part", part }, { "saved", !SurveyNow()->switchesUnread }, { "switchesNextStart", SwitchesJson() } };
