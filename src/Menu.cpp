@@ -85,9 +85,31 @@ namespace Core
 			}
 		}
 
+		// what a moved switch does at the next start, said only once Settings.ini holds it: a save not made this session and one
+		// that failed say so in the warning red under the row, with what to do; one still being written says that
+		void NextStartLine(const SwitchesState& a_look, bool a_on)
+		{
+			const char* why = nullptr;
+			if (a_look.block == SaveBlock::kSurveyFailed) {
+				why = T("Not saved: what is installed could not be worked out at this start. IlluminatedCore.log says why. Restart the game once that is fixed.");
+			} else if (a_look.block != SaveBlock::kNone) {
+				why = T("Not saved: Settings.ini could not be read. IlluminatedCore.log says why. Restart the game once it can be read.");
+			} else if (a_look.save == SaveState::kFailed) {
+				why = T("Not saved: Settings.ini could not be written. IlluminatedCore.log says why. Moving any switch tries again.");
+			}
+			if (why) {
+				MenuStyle::Warning(why);
+				return;
+			}
+			SameLine(0.0f, 12.0f);
+			TextColored(kMuted, "%s",
+				a_look.save == SaveState::kPending ? T("being saved") : a_on ? T("on from the next game start") :
+																			   T("off from the next game start"));
+		}
+
 		// every mod that uses the framework through its plugin interface or its script functions, as it named itself, each with its
 		// own switch for the next game start
-		void RenderUsers(bool a_unread)
+		void RenderUsers(const SwitchesState& a_look)
 		{
 			const auto users = Api::Callers();
 			if (users.empty()) {
@@ -99,21 +121,16 @@ namespace Core
 				const auto label = user.author.empty() ? user.name : Fill(T("{} by {}"), user.name, user.author);
 				// its own id, apart from the parts' rows above
 				const ScopedID id{ 10000 + index++ };
-				bool           on = UserNextStart(user.name);
+				bool           on = SwitchesText::IsOn(a_look.users, user.name);
 				if (Checkbox(label.c_str(), &on)) {
 					SetUserSwitch(user.name, on);
 				}
 				MenuStyle::Tip(T("Off, this mod cannot use Illuminated Core Framework. A change takes hold from the next game start."));
-				if (on == user.off) {
-					SameLine(0.0f, 12.0f);
-					if (a_unread) {
-						TextColored(MenuStyle::kBad, "%s", T("not saved: Settings.ini could not be read"));
-					} else {
-						TextColored(kMuted, "%s", on ? T("on from the next game start") : T("off from the next game start"));
-					}
-				}
 				SameLine(0.0f, 12.0f);
 				TextColored(kMuted, "%s", user.off ? T("switched off") : T("runs"));
+				if (on == user.off) {
+					NextStartLine(a_look, on);
+				}
 			}
 		}
 
@@ -122,9 +139,10 @@ namespace Core
 			MenuStyle::gTheme = MenuStyle::MakeTheme(kCandleGold);
 			MenuStyle::Page page;
 			const auto      survey = SurveyNow();
-			const auto      switches = SwitchesNow();
-			// the kernel's own flag: the survey alone does not say whether Settings.ini was read whole
-			const bool writable = SwitchesWritable();
+			// the switches, the save's state and why saving is off, from one look: the survey alone does not say whether Settings.ini
+			// was read whole
+			const auto  look = SwitchesLook();
+			const auto& switches = look.parts;
 
 			Header(Icon::kList, T("Installed"));
 			TextColored(kMuted, "%s", Fill(T("Illuminated Core Framework {}"), ManifestText::Shown(VersionNow())).c_str());
@@ -132,7 +150,7 @@ namespace Core
 				// nothing installed, or files that could not be used: the second is sent on to the page that says why
 				MenuStyle::Note(survey->filesFound ? T("No mod's part runs. What was wrong when the game started is on the Problems found page.") :
 													 T("No mod that needs Illuminated Core Framework is installed. Nothing runs."));
-				RenderUsers(!writable);
+				RenderUsers(look);
 				return;
 			}
 			int index = 0;
@@ -142,29 +160,25 @@ namespace Core
 				// each row its own id: two mods may carry one name
 				const ScopedID id{ index++ };
 				// a part this core does not have, and one named by two files, carry no switch
-				if (!row.known || row.twice || it == switches.end()) {
+				const bool switchable = row.known && !row.twice && it != switches.end();
+				bool       on = switchable && it->second;
+				if (!switchable) {
 					MenuStyle::Status(false, name.c_str());
 				} else {
-					bool on = it->second;
 					if (Checkbox(name.c_str(), &on)) {
 						static_cast<void>(SetSwitch(row.module, on));
 					}
 					MenuStyle::Tip(T("Off, this mod's part of Illuminated Core Framework does not run. A change takes hold from the next game start."));
-					// what the next start does, only where it differs from this session. With Settings.ini unreadable a moved switch is
-					// kept for this session only and never written (Kernel.cpp SetSwitch): the next start does not change, and it says so
-					if (on != (row.state != SurveyText::State::kSwitchedOff)) {
-						SameLine(0.0f, 12.0f);
-						if (!writable) {
-							TextColored(MenuStyle::kBad, "%s", T("not saved: Settings.ini could not be read"));
-						} else {
-							TextColored(kMuted, "%s", on ? T("on from the next game start") : T("off from the next game start"));
-						}
-					}
 				}
 				SameLine(0.0f, 12.0f);
 				TextColored(row.state == SurveyText::State::kStaysOff ? MenuStyle::kBad : kMuted, "%s", StateWords(row.state));
+				// what the next start does, only where it differs from this session. A switch not saved (Kernel.cpp SetSwitch) leaves
+				// the next start as it was, and the line says so with what to do
+				if (switchable && on != (row.state != SurveyText::State::kSwitchedOff)) {
+					NextStartLine(look, on);
+				}
 			}
-			RenderUsers(!writable);
+			RenderUsers(look);
 		}
 
 		void RenderProblems()

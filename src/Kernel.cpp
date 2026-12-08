@@ -79,9 +79,9 @@ namespace Core
 			std::optional<Image> atLoad;
 			// the one box's text, kept from the survey until the game can show it
 			std::string box;
-			// set only by the plugin-load read that took the file whole or found none: a read that failed, or none at all, keeps every
-			// save off for the session, and a survey that failed turns it off (it never took in the file's [Modules] section)
-			bool      writable{ false };
+			// kNone only once the plugin-load read took the file whole or found none and kept everything it read: a read that failed,
+			// or none at all, keeps every save off for the session, and a survey that failed turns it off with its own reason
+			SaveBlock block{ SaveBlock::kUnread };
 			bool      saveQueued{ false };
 			SaveState save{ SaveState::kNone };
 			// counts every switch moved: a save's end speaks for the file only when no switch moved after the change it wrote
@@ -188,7 +188,7 @@ namespace Core
 				state.saveQueued = false;
 				a_change = state.change;
 				// a save queued before a survey that failed: the parts' lines were never taken in, and the file is left as it was
-				if (!state.writable) {
+				if (state.block != SaveBlock::kNone) {
 					state.save = SaveState::kRefused;
 					return;
 				}
@@ -316,10 +316,13 @@ namespace Core
 		const bool       writable = image.text ? !SwitchesText::Wide(*image.text) : !image.there;
 		auto&            state = Get();
 		std::scoped_lock l{ state.lock };
-		state.writable = writable;
 		state.usersAtStart = users;
 		state.users = std::move(users);
 		state.atLoad = std::move(image);
+		// saving goes on last: a copy above that throws (low memory) leaves it off, with [Mods] and the file's bytes never kept
+		if (writable) {
+			state.block = SaveBlock::kNone;
+		}
 	}
 
 	void Look()
@@ -344,9 +347,12 @@ namespace Core
 		auto             box = SurveyText::BoxText(*survey);
 		auto&            state = Get();
 		std::scoped_lock l{ state.lock };
-		// the file's [Modules] section was never taken in: a save now would write the parts' lines from nothing and lose them
+		// the file's [Modules] section was never taken in: a save now would write the parts' lines from nothing and lose them. A
+		// survey that judged the file unread keeps saving off too, whatever the plugin-load read left
 		if (failed) {
-			state.writable = false;
+			state.block = SaveBlock::kSurveyFailed;
+		} else if (survey->switchesUnread && state.block == SaveBlock::kNone) {
+			state.block = SaveBlock::kUnread;
 		}
 		state.switches = survey->switches;
 		state.box = std::move(box);
@@ -423,7 +429,7 @@ namespace Core
 		[[nodiscard]] bool NeedsSave(State& a_state)
 		{
 			++a_state.change;
-			if (!a_state.writable) {
+			if (a_state.block != SaveBlock::kNone) {
 				a_state.save = SaveState::kRefused;
 				return false;
 			}
@@ -456,18 +462,11 @@ namespace Core
 		return state.save;
 	}
 
-	bool SwitchesWritable()
-	{
-		auto&            state = Get();
-		std::scoped_lock l{ state.lock };
-		return state.writable;
-	}
-
 	SwitchesState SwitchesLook()
 	{
 		auto&            state = Get();
 		std::scoped_lock l{ state.lock };
-		return { state.save, state.writable, state.switches, state.users };
+		return { state.save, state.block, state.switches, state.users };
 	}
 
 	bool SetSwitch(std::string_view a_part, bool a_on)

@@ -113,15 +113,21 @@ namespace Core
 		kRefused
 	};
 	[[nodiscard]] SaveState SwitchesSave();
-	// whether a moved switch may be written to Settings.ini this session: only once the plugin-load read took the file whole or
-	// found none; false before that read, after one that failed, and after a survey that failed. Any thread
-	[[nodiscard]] bool SwitchesWritable();
-	// the save state and every switch for the next start from one look under the kernel's lock, so a reader that shows them
-	// together (DevBench) never pairs a save word with switches moved after it. Any thread
+	// why a moved switch is not written to Settings.ini this session. kNone: it is written. kUnread: the plugin-load read did not
+	// take the file whole, or has not run yet. kSurveyFailed: what is installed could not be worked out, so the file's [Modules]
+	// section was never taken in and a save would write the parts' lines from nothing
+	enum class SaveBlock : std::uint8_t
+	{
+		kNone,
+		kUnread,
+		kSurveyFailed
+	};
+	// the save state, why saving is off, and every switch for the next start from one look under the kernel's lock, so a reader
+	// that shows them together (the menu, DevBench) never pairs a save word with switches moved after it. Any thread
 	struct SwitchesState
 	{
 		SaveState                                      save{ SaveState::kNone };
-		bool                                           writable{ false };
+		SaveBlock                                      block{ SaveBlock::kUnread };
 		std::vector<std::pair<std::string_view, bool>> parts;
 		SwitchesText::Users                            users;
 	};
