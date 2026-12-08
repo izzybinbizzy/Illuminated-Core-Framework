@@ -17,6 +17,7 @@
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <utility>
 #include <vector>
 
@@ -24,9 +25,9 @@ namespace Core::Api
 {
 	namespace
 	{
-		using IlluminatedCore::APIResult;
 		using ApiRules::Stage;
 		using ApiRules::Verdict;
+		using IlluminatedCore::APIResult;
 
 		struct Listener
 		{
@@ -51,13 +52,16 @@ namespace Core::Api
 			bool off{ false };
 		};
 
-		std::atomic<Stage>         gStage{ Stage::kLoading };
+		// the one reason a switched-off mod is given, at Register and at every call after
+		constexpr std::string_view kOffWhy = "switched off on the Installed page";
+
+		std::atomic<Stage> gStage{ Stage::kLoading };
 		// the game's main thread, taken at SKSEPluginLoad (Open), which SKSE calls on it; 0 before then
 		std::atomic<std::uint32_t> gMainThread{ 0 };
 		// every caller's state: changed and read on the main thread (each function checks first); the lock keeps a reader on
 		// another thread (the menu's draw) from a half-written list
-		std::mutex          gLock;
-		std::vector<Entry>  gCallers;
+		std::mutex         gLock;
+		std::vector<Entry> gCallers;
 
 		[[nodiscard]] bool OnMainThread() noexcept
 		{
@@ -112,14 +116,14 @@ namespace Core::Api
 					return APIResult::kWrongThread;
 				}
 				const std::scoped_lock lock(gLock);
-				Entry*                caller = Find(a_handle);
+				Entry*                 caller = Find(a_handle);
 				if (!caller) {
 					SKSE::log::warn("{} refused: a handle Register did not give", a_call);
 					return APIResult::kBadHandle;
 				}
 				caller->problem.clear();
 				if (caller->off) {
-					return Refuse(caller, a_call, "switched off on the Installed page", APIResult::kSwitchedOff);
+					return Refuse(caller, a_call, kOffWhy, APIResult::kSwitchedOff);
 				}
 				return a_work(*caller);
 			} catch (...) {
@@ -201,6 +205,11 @@ namespace Core::Api
 					return Refuse(nullptr, "Register", verdict, APIResult::kBadValue);
 				}
 				const char* author = a_author && ApiRules::JudgeName(a_author) == Verdict::kOK ? a_author : "";
+				// an author's name breaking the name rule is left out, and the log says so: the mod then has no author to keep its
+				// name from another author's mod
+				if (a_author && *a_author && !*author) {
+					SKSE::log::warn("Register: {}'s author name is left out ({})", a_name, ApiRules::Why(ApiRules::JudgeName(a_author)));
+				}
 				if (const auto verdict = a_script ? Verdict::kOK : ApiRules::JudgeHookTime(gStage.load()); verdict != Verdict::kOK) {
 					return Refuse(nullptr, "Register", verdict, APIResult::kWrongMoment);
 				}
@@ -219,9 +228,11 @@ namespace Core::Api
 						known->author = author;
 					}
 					*a_out = static_cast<IlluminatedCore::Handle>(known - gCallers.data() + 1);
+					known->problem = known->off ? std::string(kOffWhy) : std::string{};
 					return known->off ? APIResult::kSwitchedOff : APIResult::kOK;
 				}
-				gCallers.push_back(Entry{ a_name, author, {}, {}, {}, off });
+				// a switched-off mod still gets its handle and its line: LastProblem then says why it was not let in
+				gCallers.push_back(Entry{ a_name, author, off ? std::string(kOffWhy) : std::string{}, {}, {}, off });
 				*a_out = static_cast<IlluminatedCore::Handle>(gCallers.size());
 				SKSE::log::info("{} by {} uses the framework{}", a_name, *author ? author : "an unnamed author",
 					off ? " - switched off on the Installed page, so every call of it is refused" : "");
@@ -373,7 +384,7 @@ namespace Core::Api
 		template <class F>
 		bool ScriptCall(std::string_view a_call, const RE::BSFixedString& a_mod, F&& a_work)
 		{
-			const std::string name(a_mod.c_str() ? a_mod.c_str() : "");
+			const std::string       name(a_mod.c_str() ? a_mod.c_str() : "");
 			IlluminatedCore::Handle handle = IlluminatedCore::kNoHandle;
 			{
 				const std::scoped_lock lock(gLock);
@@ -397,6 +408,23 @@ namespace Core::Api
 			return false;
 		}
 
+		// every script function's body: no exception goes back into the game's script engine (a name copied, a list made, a log
+		// line - each may throw on low memory). The work stops, the log says which call, and the script gets that call's own
+		// failure answer: False, 0 or an empty text
+		template <class R, class F>
+		R Scripted(const char* a_call, F&& a_work) noexcept
+		{
+			try {
+				return std::forward<F>(a_work)();
+			} catch (...) {
+				try {
+					SKSE::log::error("IlluminatedCore.{}: stopped by an error", a_call);
+				} catch (...) {
+				}
+				return R{};
+			}
+		}
+
 		std::int32_t PapyrusCoreVersion(RE::StaticFunctionTag*)
 		{
 			return static_cast<std::int32_t>(TableCoreVersion());
@@ -409,7 +437,7 @@ namespace Core::Api
 
 		RE::BSFixedString PapyrusLightingName(RE::StaticFunctionTag*)
 		{
-			return LightingName();
+			return Scripted<RE::BSFixedString>("LightingName", []() { return RE::BSFixedString(LightingName()); });
 		}
 
 		bool PapyrusIsPartAwake(RE::StaticFunctionTag*, RE::BSFixedString a_part)
@@ -419,7 +447,9 @@ namespace Core::Api
 
 		RE::BSFixedString PapyrusMomentName(RE::StaticFunctionTag*, std::int32_t a_moment)
 		{
-			return a_moment < 0 ? RE::BSFixedString("") : RE::BSFixedString(ApiRules::MomentWord(static_cast<std::uint32_t>(a_moment)));
+			return Scripted<RE::BSFixedString>("MomentName", [a_moment]() {
+				return a_moment < 0 ? RE::BSFixedString("") : RE::BSFixedString(ApiRules::MomentWord(static_cast<std::uint32_t>(a_moment)));
+			});
 		}
 
 		bool PapyrusRegister(RE::StaticFunctionTag*, RE::BSFixedString a_mod, RE::BSFixedString a_author)
@@ -430,63 +460,79 @@ namespace Core::Api
 
 		RE::BSFixedString PapyrusLastProblem(RE::StaticFunctionTag*, RE::BSFixedString a_mod)
 		{
-			const std::scoped_lock lock(gLock);
-			const Entry*           caller = FindByName(a_mod.c_str() ? a_mod.c_str() : "");
-			return caller ? RE::BSFixedString(caller->problem) : RE::BSFixedString("that mod did not Register");
+			return Scripted<RE::BSFixedString>("LastProblem", [&]() {
+				const std::scoped_lock lock(gLock);
+				const Entry*           caller = FindByName(a_mod.c_str() ? a_mod.c_str() : "");
+				return caller ? RE::BSFixedString(caller->problem) : RE::BSFixedString("that mod did not Register");
+			});
 		}
 
 		bool PapyrusSetShare(RE::StaticFunctionTag*, RE::BSFixedString a_mod, RE::BSFixedString a_part, float a_share)
 		{
-			return ScriptCall("SetShare", a_mod, [&](auto a_handle) { return TableSetShare(a_handle, a_part.c_str(), a_share); });
+			return Scripted<bool>("SetShare", [&]() {
+				return ScriptCall("SetShare", a_mod, [&](auto a_handle) { return TableSetShare(a_handle, a_part.c_str(), a_share); });
+			});
 		}
 
 		bool PapyrusClearShare(RE::StaticFunctionTag*, RE::BSFixedString a_mod, RE::BSFixedString a_part)
 		{
-			return ScriptCall("ClearShare", a_mod, [&](auto a_handle) { return TableClearShare(a_handle, a_part.c_str()); });
+			return Scripted<bool>("ClearShare", [&]() {
+				return ScriptCall("ClearShare", a_mod, [&](auto a_handle) { return TableClearShare(a_handle, a_part.c_str()); });
+			});
 		}
 
 		std::int32_t PapyrusMakeLight(RE::StaticFunctionTag*, RE::BSFixedString a_mod, RE::TESObjectREFR* a_ref, RE::BSFixedString a_node,
 			std::int32_t a_red, std::int32_t a_green, std::int32_t a_blue, float a_radius, float a_fade)
 		{
-			IlluminatedCore::LightID light = IlluminatedCore::kNoLight;
-			// a color outside 0-255 is refused whole, never held to the nearest channel in silence (ApiRules.h)
-			const auto inRange = [](std::int32_t a_value) { return a_value >= 0 && a_value <= 255; };
-			if (!inRange(a_red) || !inRange(a_green) || !inRange(a_blue)) {
-				static_cast<void>(ScriptRefuse("MakeLight", a_mod, ApiRules::Why(Verdict::kOutOfRange)));
-				return 0;
-			}
-			ScriptCall("MakeLight", a_mod, [&](auto a_handle) {
-				return TableMakeLight(a_handle, a_ref ? a_ref->GetFormID() : 0, a_node.c_str(), static_cast<std::uint8_t>(a_red),
-					static_cast<std::uint8_t>(a_green), static_cast<std::uint8_t>(a_blue), a_radius, a_fade, &light);
+			return Scripted<std::int32_t>("MakeLight", [&]() {
+				IlluminatedCore::LightID light = IlluminatedCore::kNoLight;
+				// a color outside 0-255 is refused whole, never held to the nearest channel in silence (ApiRules.h)
+				const auto inRange = [](std::int32_t a_value) { return a_value >= 0 && a_value <= 255; };
+				if (!inRange(a_red) || !inRange(a_green) || !inRange(a_blue)) {
+					static_cast<void>(ScriptRefuse("MakeLight", a_mod, ApiRules::Why(Verdict::kOutOfRange)));
+					return std::int32_t{ 0 };
+				}
+				ScriptCall("MakeLight", a_mod, [&](auto a_handle) {
+					return TableMakeLight(a_handle, a_ref ? a_ref->GetFormID() : 0, a_node.c_str(), static_cast<std::uint8_t>(a_red),
+						static_cast<std::uint8_t>(a_green), static_cast<std::uint8_t>(a_blue), a_radius, a_fade, &light);
+				});
+				return static_cast<std::int32_t>(light);
 			});
-			return static_cast<std::int32_t>(light);
 		}
 
 		bool PapyrusReleaseLight(RE::StaticFunctionTag*, RE::BSFixedString a_mod, std::int32_t a_light)
 		{
-			return ScriptCall("ReleaseLight", a_mod, [&](auto a_handle) { return TableReleaseLight(a_handle, static_cast<IlluminatedCore::LightID>(a_light)); });
+			return Scripted<bool>("ReleaseLight", [&]() {
+				return ScriptCall("ReleaseLight", a_mod,
+					[&](auto a_handle) { return TableReleaseLight(a_handle, static_cast<IlluminatedCore::LightID>(a_light)); });
+			});
 		}
 
 		bool PapyrusSetPulse(RE::StaticFunctionTag*, RE::BSFixedString a_mod, std::int32_t a_light, RE::BSFixedString a_pulse, float a_depth)
 		{
-			return ScriptCall("SetPulse", a_mod,
-				[&](auto a_handle) { return TableSetPulseByName(a_handle, static_cast<IlluminatedCore::LightID>(a_light), a_pulse.c_str(), a_depth); });
+			return Scripted<bool>("SetPulse", [&]() {
+				return ScriptCall("SetPulse", a_mod, [&](auto a_handle) {
+					return TableSetPulseByName(a_handle, static_cast<IlluminatedCore::LightID>(a_light), a_pulse.c_str(), a_depth);
+				});
+			});
 		}
 
 		bool PapyrusSetPulseKeys(RE::StaticFunctionTag*, RE::BSFixedString a_mod, std::int32_t a_light, std::vector<float> a_seconds,
 			std::vector<float> a_factors)
 		{
-			if (a_seconds.size() != a_factors.size()) {
-				return ScriptRefuse("SetPulseKeys", a_mod, "the seconds and the factors are lists of different lengths");
-			}
-			return ScriptCall("SetPulseKeys", a_mod, [&](auto a_handle) {
-				std::vector<IlluminatedCore::PulseKey> keys;
-				keys.reserve(a_seconds.size());
-				for (std::size_t i = 0; i < a_seconds.size(); ++i) {
-					keys.push_back(IlluminatedCore::PulseKey{ a_seconds[i], a_factors[i] });
+			return Scripted<bool>("SetPulseKeys", [&]() {
+				if (a_seconds.size() != a_factors.size()) {
+					return ScriptRefuse("SetPulseKeys", a_mod, "the seconds and the factors are lists of different lengths");
 				}
-				return TableSetPulseKeys(a_handle, static_cast<IlluminatedCore::LightID>(a_light), keys.data(),
-					static_cast<std::uint32_t>(keys.size()));
+				return ScriptCall("SetPulseKeys", a_mod, [&](auto a_handle) {
+					std::vector<IlluminatedCore::PulseKey> keys;
+					keys.reserve(a_seconds.size());
+					for (std::size_t i = 0; i < a_seconds.size(); ++i) {
+						keys.push_back(IlluminatedCore::PulseKey{ a_seconds[i], a_factors[i] });
+					}
+					return TableSetPulseKeys(a_handle, static_cast<IlluminatedCore::LightID>(a_light), keys.data(),
+						static_cast<std::uint32_t>(keys.size()));
+				});
 			});
 		}
 	}
@@ -515,18 +561,28 @@ namespace Core::Api
 			return;
 		}
 		// every plugin's callback, outside the lock (a callback may call back in); a throw spends that callback for the session
-		std::vector<std::pair<std::size_t, Listener>> calls;
+		std::vector<std::pair<std::size_t, std::size_t>> calls;
 		{
 			const std::scoped_lock lock(gLock);
 			for (std::size_t c = 0; c < gCallers.size(); ++c) {
-				for (const auto& listener : gCallers[c].listeners) {
-					if (listener.moment && !listener.spent) {
-						calls.emplace_back(c, listener);
+				for (std::size_t l = 0; l < gCallers[c].listeners.size(); ++l) {
+					if (gCallers[c].listeners[l].moment) {
+						calls.emplace_back(c, l);
 					}
 				}
 			}
 		}
-		for (const auto& [at, listener] : calls) {
+		for (const auto& [at, index] : calls) {
+			// read again under the lock just before its call: a callback spent by a throw earlier in this round (the same callback
+			// and user listened twice) is not called again
+			Listener listener;
+			{
+				const std::scoped_lock lock(gLock);
+				listener = gCallers[at].listeners[index];
+			}
+			if (listener.spent) {
+				continue;
+			}
 			try {
 				listener.moment(static_cast<IlluminatedCore::Moment>(number), a_ok, listener.user);
 			} catch (...) {
@@ -551,24 +607,34 @@ namespace Core::Api
 		if (!a_vm) {
 			return false;
 		}
-		constexpr const char* kScript = "IlluminatedCore";
-		// the reads touch only the kernel's own any-thread answers: callable from the script threads, no frame's wait
-		a_vm->RegisterFunction("CoreVersion", kScript, PapyrusCoreVersion, true);
-		a_vm->RegisterFunction("LightingFound", kScript, PapyrusLightingFound, true);
-		a_vm->RegisterFunction("LightingName", kScript, PapyrusLightingName, true);
-		a_vm->RegisterFunction("IsPartAwake", kScript, PapyrusIsPartAwake, true);
-		a_vm->RegisterFunction("MomentName", kScript, PapyrusMomentName, true);
-		// everything that changes the framework runs on the main thread, where the table's own check wants it
-		a_vm->RegisterFunction("Register", kScript, PapyrusRegister);
-		a_vm->RegisterFunction("LastProblem", kScript, PapyrusLastProblem);
-		a_vm->RegisterFunction("SetShare", kScript, PapyrusSetShare);
-		a_vm->RegisterFunction("ClearShare", kScript, PapyrusClearShare);
-		a_vm->RegisterFunction("MakeLight", kScript, PapyrusMakeLight);
-		a_vm->RegisterFunction("ReleaseLight", kScript, PapyrusReleaseLight);
-		a_vm->RegisterFunction("SetPulse", kScript, PapyrusSetPulse);
-		a_vm->RegisterFunction("SetPulseKeys", kScript, PapyrusSetPulseKeys);
-		SKSE::log::info("Papyrus: the IlluminatedCore script functions are registered");
-		return true;
+		// SKSE's callback into the game's script engine: a registration that throws (its memory) ends here as a refusal, which
+		// main.cpp logs
+		try {
+			constexpr const char* kScript = "IlluminatedCore";
+			// the reads touch only the kernel's own any-thread answers: callable from the script threads, no frame's wait
+			a_vm->RegisterFunction("CoreVersion", kScript, PapyrusCoreVersion, true);
+			a_vm->RegisterFunction("LightingFound", kScript, PapyrusLightingFound, true);
+			a_vm->RegisterFunction("LightingName", kScript, PapyrusLightingName, true);
+			a_vm->RegisterFunction("IsPartAwake", kScript, PapyrusIsPartAwake, true);
+			a_vm->RegisterFunction("MomentName", kScript, PapyrusMomentName, true);
+			// everything that changes the framework runs on the main thread, where the table's own check wants it
+			a_vm->RegisterFunction("Register", kScript, PapyrusRegister);
+			a_vm->RegisterFunction("LastProblem", kScript, PapyrusLastProblem);
+			a_vm->RegisterFunction("SetShare", kScript, PapyrusSetShare);
+			a_vm->RegisterFunction("ClearShare", kScript, PapyrusClearShare);
+			a_vm->RegisterFunction("MakeLight", kScript, PapyrusMakeLight);
+			a_vm->RegisterFunction("ReleaseLight", kScript, PapyrusReleaseLight);
+			a_vm->RegisterFunction("SetPulse", kScript, PapyrusSetPulse);
+			a_vm->RegisterFunction("SetPulseKeys", kScript, PapyrusSetPulseKeys);
+			SKSE::log::info("Papyrus: the IlluminatedCore script functions are registered");
+			return true;
+		} catch (...) {
+			try {
+				SKSE::log::error("Papyrus: registering the IlluminatedCore script functions stopped by an error");
+			} catch (...) {
+			}
+			return false;
+		}
 	}
 
 	bool Wanted()
@@ -579,7 +645,7 @@ namespace Core::Api
 
 	float OutsideShare(std::string_view a_part)
 	{
-		std::vector<float> shares;
+		std::vector<float>     shares;
 		const std::scoped_lock lock(gLock);
 		for (const auto& caller : gCallers) {
 			for (const auto& [part, share] : caller.shares) {
@@ -593,7 +659,7 @@ namespace Core::Api
 
 	std::vector<Caller> Callers()
 	{
-		std::vector<Caller> out;
+		std::vector<Caller>    out;
 		const std::scoped_lock lock(gLock);
 		out.reserve(gCallers.size());
 		for (const auto& caller : gCallers) {

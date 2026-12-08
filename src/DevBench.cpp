@@ -29,10 +29,10 @@ namespace Core
 		constexpr const char* kKey = "illuminatedcore";
 
 		constexpr const char* kDescriptor =
-			R"json({"description":"Illuminated Core Framework (one plugin for every Illuminated mod): its version, the lighting it found at data load (lighting: Community Shaders, ENB or Vanilla; lightingRead false before data load; inverseSquare and lightLimitFix as every light of the core is dressed by), the parts built into it, every installed mod's manifest with its data version and whether its part runs this session (runs, switched off, stays off), each part's switch for the next game start, every problem line found when the game started (the same lines as its message box, its Problems found page and IlluminatedCore.log), every mod that named itself through the script functions or the plugin interface (users: name, author, runs this session and switchNextStart, in the order they came), how many game functions hold a hook of the core (hookRowsWritten: 0 while no part needs one), and the hook table (hooks: per slot whether it is written and metered, and each handler in the order it runs with its part, when = before or after the game's own call, armed, runs since the last resetcounts, and usAvg / usMax in microseconds, both 0 until illuminatedcore.control action=meter switched the meter on). Read only.","inputSchema":{"type":"object","properties":{}},"readOnly":true})json";
+			R"json({"description":"Illuminated Core Framework (one plugin for every Illuminated mod): its version, the lighting it found at data load (lighting: Community Shaders, ENB or Vanilla; lightingRead false before data load; inverseSquare and lightLimitFix as every light of the core is dressed by), the parts built into it, every installed mod's manifest with its data version and whether its part runs this session (runs, switched off, stays off), each part's switch for the next game start (switchesSave: where the last moved switch's write to Settings.ini stands - none, pending, saved, failed, or refused when Settings.ini could not be read at this start), every problem line found when the game started (the same lines as its message box, its Problems found page and IlluminatedCore.log), every mod that named itself through the script functions or the plugin interface (users: name, author, runs this session and switchNextStart, in the order they came), how many game functions hold a hook of the core (hookRowsWritten: 0 while no part needs one), and the hook table (hooks: per slot whether it is written and metered, and each handler in the order it runs with its part, when = before or after the game's own call, armed, runs since the last resetcounts, and usAvg / usMax in microseconds, both 0 until illuminatedcore.control action=meter switched the meter on). Read only.","inputSchema":{"type":"object","properties":{}},"readOnly":true})json";
 
 		constexpr const char* kTool =
-			R"json({"description":"Illuminated Core Framework: action=switch sets one part's switch the way the menu's Installed page does (part = its id as inspect kind=illuminatedcore lists it under parts, or the name of a mod listed under users; value 1 on or 0 off); it is saved to Settings.ini and takes hold from the next game start; the reply is every part's switch after the change. action=meter (value 1 on or 0 off) has the hook table time every handler that runs: off, a running handler pays one read; a slot nobody armed never reaches the meter. action=resetcounts puts every handler's runs and times back to 0. Both reply with the hook table after the change. Read state with inspect kind=illuminatedcore.","inputSchema":{"type":"object","properties":{"action":{"type":"string","enum":["switch","meter","resetcounts"]},"part":{"type":"string"},"value":{"type":"number"}},"required":["action"]}})json";
+			R"json({"description":"Illuminated Core Framework: action=switch sets one part's switch the way the menu's Installed page does (part = its id as inspect kind=illuminatedcore lists it under parts, or the name of a mod listed under users; value 1 on or 0 off); it is queued to be saved to Settings.ini and takes hold from the next game start; the reply is every part's switch after the change, and save says where the write stands: pending (queued for the main thread, read inspect kind=illuminatedcore switchesSave again for its end), saved, failed, or refused (Settings.ini could not be read at this start and is never written over; the switch holds for this session only). action=meter (value 1 on or 0 off) has the hook table time every handler that runs: off, a running handler pays one read; a slot nobody armed never reaches the meter. action=resetcounts puts every handler's runs and times back to 0. Both reply with the hook table after the change. Read state with inspect kind=illuminatedcore.","inputSchema":{"type":"object","properties":{"action":{"type":"string","enum":["switch","meter","resetcounts"]},"part":{"type":"string"},"value":{"type":"number"}},"required":["action"]}})json";
 
 		[[nodiscard]] const char* StateName(SurveyText::State a_state)
 		{
@@ -44,6 +44,24 @@ namespace Core
 			case SurveyText::State::kStaysOff:
 			default:
 				return "stays off";
+			}
+		}
+
+		// a moved switch is only queued when the reply goes out: "pending" until its main-thread task has replaced Settings.ini
+		[[nodiscard]] const char* SaveWord(SaveState a_save)
+		{
+			switch (a_save) {
+			case SaveState::kPending:
+				return "pending";
+			case SaveState::kSaved:
+				return "saved";
+			case SaveState::kFailed:
+				return "failed";
+			case SaveState::kRefused:
+				return "refused";
+			case SaveState::kNone:
+			default:
+				return "none";
 			}
 		}
 
@@ -99,7 +117,8 @@ namespace Core
 			const auto lighting = LightingNow();
 			return json{ { "version", ManifestText::Shown(VersionNow()) }, { "lighting", lighting.name }, { "lightingRead", lighting.read },
 				{ "inverseSquare", lighting.inverseSquare }, { "lightLimitFix", lighting.lightLimitFix }, { "parts", std::move(parts) }, { "installed", std::move(rows) },
-				{ "switchesNextStart", SwitchesJson() }, { "settingsFileUnread", survey->switchesUnread }, { "problems", survey->problems }, { "users", UsersJson() },
+				{ "switchesNextStart", SwitchesJson() }, { "settingsFileUnread", survey->switchesUnread }, { "switchesSave", SaveWord(SwitchesSave()) },
+				{ "problems", survey->problems }, { "users", UsersJson() },
 				{ "hookRowsWritten", Hooks::WrittenCount() }, { "hooks", HooksJson() } };
 		}
 
@@ -145,7 +164,7 @@ namespace Core
 				for (const auto& user : users) {
 					if (SwitchesText::Same(user.name, part)) {
 						SetUserSwitch(user.name, *value != 0.0);
-						return json{ { "ok", true }, { "mod", user.name }, { "saved", !SurveyNow()->switchesUnread }, { "users", UsersJson() } };
+						return json{ { "ok", true }, { "mod", user.name }, { "save", SaveWord(SwitchesSave()) }, { "users", UsersJson() } };
 					}
 					known.push_back(user.name);
 				}
@@ -154,8 +173,9 @@ namespace Core
 				}
 				return DevBenchGlue::Refusal("no part or mod '" + part + "' in this core", std::move(known));
 			}
-			// a Settings.ini that could not be read at the start is never written over: the switch then holds for this session only
-			return json{ { "ok", true }, { "part", part }, { "saved", !SurveyNow()->switchesUnread }, { "switchesNextStart", SwitchesJson() } };
+			// a Settings.ini that could not be read at the start is never written over ("refused"): the switch then holds for this
+			// session only
+			return json{ { "ok", true }, { "part", part }, { "save", SaveWord(SwitchesSave()) }, { "switchesNextStart", SwitchesJson() } };
 		}
 
 		void Control(void*, const char* a_args, void* a_sink, DevBenchAPI::WriteFn a_write) noexcept

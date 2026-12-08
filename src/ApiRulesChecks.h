@@ -19,7 +19,7 @@ namespace ApiRulesChecks
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
 	// the checks one Run makes (raise it when checks are added)
-	inline constexpr int kCount = 73;
+	inline constexpr int kCount = 78;
 
 #define CORE_CHECK(...) a_check((__VA_ARGS__), #__VA_ARGS__, __LINE__)
 
@@ -54,6 +54,12 @@ namespace ApiRulesChecks
 		CORE_CHECK(JudgeName("[section]") == Verdict::kNotPlain);
 		CORE_CHECK(JudgeName("tab\there") == Verdict::kNotPlain);
 		CORE_CHECK(JudgeName("caf\xC3\xA9") == Verdict::kNotPlain);
+		// one mod, one name: a space at either end would give "Glow " a line of its own beside "Glow" with one switch for both
+		CORE_CHECK(JudgeName("Glow ") == Verdict::kEdgeSpace);
+		CORE_CHECK(JudgeName(" Glow") == Verdict::kEdgeSpace);
+		CORE_CHECK(JudgeName(" ") == Verdict::kEdgeSpace);
+		CORE_CHECK(JudgeName("A Glow") == Verdict::kOK);
+		CORE_CHECK(!Why(Verdict::kEdgeSpace).empty() && Why(Verdict::kEdgeSpace) != Why(Verdict::kNotPlain));
 		{
 			std::array<char, kMostName + 2> longest{};
 			for (std::size_t i = 0; i < kMostName; ++i) {
@@ -92,7 +98,7 @@ namespace ApiRulesChecks
 			std::vector<float> many(4096, Composer::kMost);
 			CORE_CHECK(OutsideVoice(many) == Composer::kMost);
 			std::vector<float> few(4096, 1.0f / 1024.0f);
-			const float tiny = OutsideVoice(few);
+			const float        tiny = OutsideVoice(few);
 			CORE_CHECK(tiny >= 0.0f && tiny < 1e-30f && std::isfinite(tiny));
 		}
 
@@ -120,7 +126,7 @@ namespace ApiRulesChecks
 			CORE_CHECK(JudgeKeys(nullptr, 3) == Verdict::kTooFewKeys);
 			const std::array<Key, 3> late{ Key{ 0.1f, 1.0f }, Key{ 0.5f, 0.4f }, Key{ 1.0f, 1.0f } };
 			CORE_CHECK(JudgeKeys(late.data(), late.size()) == Verdict::kFirstNotZero);
-			std::size_t bad = 99;
+			std::size_t              bad = 99;
 			const std::array<Key, 4> still{ Key{ 0.0f, 1.0f }, Key{ 0.5f, 0.4f }, Key{ 0.5f, 0.6f }, Key{ 1.0f, 1.0f } };
 			CORE_CHECK(JudgeKeys(still.data(), still.size(), &bad) == Verdict::kNotRising && bad == 2);
 			const std::array<Key, 3> back{ Key{ 0.0f, 1.0f }, Key{ 0.5f, 0.4f }, Key{ 0.25f, 1.0f } };

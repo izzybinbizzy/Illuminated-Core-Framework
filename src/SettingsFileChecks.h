@@ -15,7 +15,7 @@ namespace SettingsFileChecks
 {
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
-	inline constexpr int kCount = 23;
+	inline constexpr int kCount = 25;
 
 #define SETTINGSFILE_CHECK(x) a_check((x), #x, __LINE__)
 
@@ -57,6 +57,9 @@ namespace SettingsFileChecks
 		SETTINGSFILE_CHECK(SettingsFile::Judge("A=\x80").text == "A=\xE2\x82\xAC");
 		SETTINGSFILE_CHECK(SettingsFile::Judge("A=\x81\xE9").text == "A=\xC2\x81\xC3\xA9");
 		SETTINGSFILE_CHECK(SettingsFile::Judge("\xEF\xBB\xBF[S]\n; \xC3").Unreadable());
+		// a UTF-8 mark wins over the UTF-16 guess: its zero bytes, laid out the way UTF-16's fall, make it damaged, never UTF-16
+		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("\xEF\xBB\xBF\x41\x00\x42", 6)).Unreadable());
+		SETTINGSFILE_CHECK(SettingsFile::Judge(std::string("\xEF\xBB\xBF\x00\x41\x00\x3D\x00\x31\x00", 10)).Unreadable());
 		// on the disk: no file is absent, never unreadable; a file is read whole, UTF-16 too, at any size; a folder in its place is
 		// unreadable. A folder this run made itself, so two runs at once never share or remove each other's files
 		std::filesystem::path folder;

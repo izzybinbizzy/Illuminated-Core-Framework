@@ -196,7 +196,7 @@ namespace SwitchesText
 
 	// the whole file, every part with its switch, then every mod that named itself with its own
 	[[nodiscard]] inline std::string Text(std::span<const std::pair<std::string_view, bool>> a_switches,
-		std::span<const std::pair<std::string, bool>> a_users = {})
+		std::span<const std::pair<std::string, bool>>                                        a_users = {})
 	{
 		std::string out =
 			"; Illuminated Core Framework - which parts run. Read when the game starts; a change takes hold from the next start.\n"

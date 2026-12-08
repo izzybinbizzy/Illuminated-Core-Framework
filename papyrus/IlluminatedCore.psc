@@ -27,7 +27,8 @@ Bool Function IsPartAwake(String asPart) Global Native
 String Function MomentName(Int aiMoment) Global Native
 
 ; ---------------------------------------------------------------- who is calling
-; a mod names itself once per game session (1 to 63 plain letters, no / \ = [ ] ; #) with its author's name; the name is the line
+; a mod names itself once per game session (1 to 63 plain letters, no / \ = [ ] ; # and no space at either end) with its author's
+; name; the name is the line
 ; the player sees on the core's Installed page with its own switch. True when the mod may use the core (False: a bad name, a name
 ; another author's mod already took, or the player switched it off)
 Bool Function Register(String asModName, String asAuthor) Global Native

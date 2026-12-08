@@ -44,6 +44,7 @@ namespace ApiRules
 		kNoText,        // a null or empty text
 		kTooLong,       // a text past its longest length
 		kNotPlain,      // a text with a character outside printable ASCII, or a path sign
+		kEdgeSpace,     // a name with a space at its start or end
 		kBrokenNumber,  // not a number, or endless
 		kOutOfRange,    // a number outside what the call takes
 		kUnknownPulse,  // no pulse by that number or name
@@ -69,6 +70,8 @@ namespace ApiRules
 			return "text too long";
 		case Verdict::kNotPlain:
 			return "text with a character outside plain printable letters";
+		case Verdict::kEdgeSpace:
+			return "a name with a space at its start or end";
 		case Verdict::kBrokenNumber:
 			return "a broken number";
 		case Verdict::kOutOfRange:
@@ -128,6 +131,10 @@ namespace ApiRules
 			// printable ASCII only; the path signs and the ini file's own signs would break the switches file's line
 			if (c < 0x20 || c > 0x7E || c == '\\' || c == '/' || c == '=' || c == '[' || c == ']' || c == ';' || c == '#') {
 				return Verdict::kNotPlain;
+			}
+			// the switches file keeps a name trimmed: "Glow " beside "Glow" would be two mods sharing one switch
+			if (c == ' ' && (at == a_text || at[1] == '\0')) {
+				return Verdict::kEdgeSpace;
 			}
 		}
 		return Verdict::kOK;

@@ -96,7 +96,7 @@ namespace IlluminatedCore
 		kNewGame = 4,          // a new game starts: the same
 		kPostLoadGame = 5,     // a save has loaded; the flag says whether it loaded well
 		kLightsDropped = 6,    // the engine took the lights out of the scene (a cell change): hang lights again. Not sent by this
-		                       // core yet: it comes with the light calls (MakeLight answers kNotYet until then)
+							   // core yet: it comes with the light calls (MakeLight answers kNotYet until then)
 	};
 
 	// the pulse shapes the core plays on a light, by number; the names the data files and scripts use are in the comment
@@ -155,9 +155,11 @@ namespace IlluminatedCore
 		bool (*IsPartAwake)(const char* a_part) noexcept;
 
 		// ---- who is calling
-		// a plugin names itself once (its DLL name without .dll, at most 63 characters); the same name again gives the same handle,
+		// a plugin names itself once (its DLL name without .dll, at most 63 plain characters, no space at either end); the same name
+		// again, in any case, gives the same handle,
 		// and a name another author's mod already took is refused (kBadValue). The name is the line the player sees on the core's
-		// Installed page with its own switch; switched off there, the answer is kSwitchedOff (the handle is still given)
+		// Installed page with its own switch; switched off there, the answer is kSwitchedOff (the handle is still given). The author's
+		// name follows the same rule; one that breaks it is left out (the log says so) and the mod counts as having no author
 		APIResult (*Register)(const char* a_pluginName, const char* a_author, Handle* a_out) noexcept;
 
 		// ---- a share of a light's brightness

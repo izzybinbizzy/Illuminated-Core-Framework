@@ -206,7 +206,14 @@ namespace SettingsFile
 	{
 		try {
 			std::string text;
-			if (const auto order = Detail::WideOrder(a_text); order != Detail::Order::kNone) {
+			if (a_text.starts_with("\xEF\xBB\xBF")) {
+				// marked as UTF-8: its zero bytes never make it UTF-16, and a mark on text that is not whole UTF-8 is damage, never
+				// the old 8-bit text (its mark would turn into letters)
+				if (a_text.find('\0') != std::string::npos || !Detail::IsUtf8(a_text)) {
+					return { State::kUnreadable, {}, "it is saved as UTF-8 and part of it is damaged" };
+				}
+				text = std::move(a_text);
+			} else if (const auto order = Detail::WideOrder(a_text); order != Detail::Order::kNone) {
 				auto wide = Detail::FromWide(a_text, order);
 				if (!wide) {
 					return { State::kUnreadable, {}, "it is saved as UTF-16 (\"Unicode\") and part of it is damaged" };
@@ -220,9 +227,6 @@ namespace SettingsFile
 				return { State::kUnreadable, {}, "it holds bytes that are not text" };
 			} else if (Detail::IsUtf8(a_text)) {
 				text = std::move(a_text);
-			} else if (a_text.starts_with("\xEF\xBB\xBF")) {
-				// marked as UTF-8 and not whole UTF-8: damaged, never taken for the old 8-bit text (its mark would turn into letters)
-				return { State::kUnreadable, {}, "it is saved as UTF-8 and part of it is damaged" };
 			} else {
 				text = Detail::FromAnsi(a_text);
 			}

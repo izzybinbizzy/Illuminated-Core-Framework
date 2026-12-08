@@ -65,11 +65,12 @@ namespace Core
 	[[nodiscard]] ManifestText::Version VersionNow();
 	// the parts built into this version, in the order they wake
 	[[nodiscard]] std::span<const ManifestText::Known> Parts();
-	// plugin load, once, before the interface opens: the [Mods] switches of Settings.ini read, so a mod that registers at its own
-	// post-load - which SKSE may send before the core's - finds its switch. Throws when the read does (every mod then stays on)
+	// plugin load, once, before the interface opens: Settings.ini read, its [Mods] switches taken at once, so a mod that registers
+	// at its own post-load - which SKSE may send before the core's - finds its switch; the same bytes are kept for Look's [Modules].
+	// Throws when the read does (every mod then stays on, and no switch is saved this session)
 	void ReadUserSwitches();
-	// post-load, main thread, once, before any hook of a part is written: the manifests and the switches file read, each line
-	// logged. Files only - nothing of the game's data is needed, and the hooks of that moment must know which parts are awake
+	// post-load, main thread, once, before any hook of a part is written: the manifests read and judged with the switches file as
+	// ReadUserSwitches read it, each line logged. Files only - nothing of the game's data is needed, and the hooks of that moment must know which parts are awake
 	void Look();
 	// data load, main thread, once: the one box of this start, when Look found something to say
 	void TellPlayer();
@@ -99,8 +100,19 @@ namespace Core
 	[[nodiscard]] bool UserRunsNow(std::string_view a_name);
 	[[nodiscard]] bool UserNextStart(std::string_view a_name);
 	// a mod's switch for the next game start: kept at once, written to Settings.ini by one main-thread task, the way SetSwitch is.
-	// Any thread
+	// a_name as the interface took it (ApiRules::JudgeName). Any thread
 	void SetUserSwitch(std::string_view a_name, bool a_on);
+	// where the last moved switch stands with Settings.ini: kPending until its task has written the file, kSaved only once the
+	// file was replaced, kFailed when that write failed, kRefused when the file could not be read at this start. Any thread
+	enum class SaveState : std::uint8_t
+	{
+		kNone,
+		kPending,
+		kSaved,
+		kFailed,
+		kRefused
+	};
+	[[nodiscard]] SaveState SwitchesSave();
 
 	// ------------------------------------------------------------------ Lighting.cpp: the lighting the game draws with, read once
 	// data load, main thread, once, before anything reads it: GameLighting.h's one look, logged

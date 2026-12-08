@@ -2,8 +2,8 @@
 // Copyright (C) 2026 izzydoingit
 // GPL-3.0-or-later; see the LICENSE file.
 //
-// What is installed: every data mod's manifest (SKSE\Plugins\IlluminatedCore\Modules\<part>.json) and the switches file read once
-// at post-load, judged by the game-free SurveyText.h, and kept for the menu, DevBench and the log. It is read that early because
+// What is installed: every data mod's manifest (SKSE\Plugins\IlluminatedCore\Modules\<part>.json) read once at post-load with the
+// switches file read once at plugin load, judged by the game-free SurveyText.h, and kept for the menu, DevBench and the log. It is read that early because
 // a part's hooks are written at post-load too, and only an awake part's are written. The one box waits for data load, when the
 // game can show it. A switch moved in the menu is written back here.
 
@@ -58,6 +58,15 @@ namespace Core
 			}
 		}
 
+		// Settings.ini as it was read once at plugin load: both of its sections come from these same bytes, so a file locked at one
+		// read and free at a later one can never pass for whole while one section of it was never seen
+		struct Image
+		{
+			std::optional<std::string> text;
+			// a file is there (or could not even be looked at): one that could not be read is never written over
+			bool there{ false };
+		};
+
 		struct State
 		{
 			std::mutex                                     lock;
@@ -66,9 +75,12 @@ namespace Core
 			// the [Mods] switches: as the file had them at this start (what runs now), and as the next start will have them
 			SwitchesText::Users usersAtStart;
 			SwitchesText::Users users;
+			// the file read at plugin load, until the survey takes it; none when that read failed
+			std::optional<Image> atLoad;
 			// the one box's text, kept from the survey until the game can show it
 			std::string box;
 			bool        saveQueued{ false };
+			SaveState   save{ SaveState::kNone };
 		};
 
 		[[nodiscard]] State& Get()
@@ -149,6 +161,17 @@ namespace Core
 			return out;
 		}
 
+		// a save's end: saved only when no newer change is queued behind it (that one is still to come); a failure is kept until a
+		// later save gets through
+		void SaveEnded(bool a_ok)
+		{
+			auto&            state = Get();
+			std::scoped_lock l{ state.lock };
+			if (!state.saveQueued) {
+				state.save = a_ok ? SaveState::kSaved : SaveState::kFailed;
+			}
+		}
+
 		// written beside the file and moved over it: a crash or a full disk mid-write leaves the old file, never half of one
 		void SaveSwitches()
 		{
@@ -158,6 +181,15 @@ namespace Core
 				std::scoped_lock l{ state.lock };
 				state.saveQueued = false;
 				text = SwitchesText::Text(state.switches, state.users.switches);
+			}
+			// the reader at the next start takes no file past kMostBytes: one written larger would lose every switch in it there. The
+			// file is written as text, so each line's end goes to the disk as two bytes (CR LF): its size is counted that way
+			const auto bytes = text.size() + static_cast<std::size_t>(std::ranges::count(text, '\n'));
+			if (bytes > kMostBytes) {
+				SKSE::log::warn("switches: {} would be {} KB, past the {} KB the next start reads - the file is left as it was", kSwitches,
+					bytes / 1024, kMostBytes / 1024);
+				SaveEnded(false);
+				return;
 			}
 			const std::string tmp = std::string(kSwitches) + ".tmp";
 			std::error_code   ec;
@@ -169,13 +201,17 @@ namespace Core
 				if (!file) {
 					SKSE::log::warn("switches: {} could not be written", kSwitches);
 					std::filesystem::remove(tmp, ec);
+					SaveEnded(false);
 					return;
 				}
 			}
 			if (std::filesystem::rename(tmp, kSwitches, ec); ec) {
 				SKSE::log::warn("switches: {} could not be replaced ({})", kSwitches, ec.message());
 				std::filesystem::remove(tmp, ec);
+				SaveEnded(false);
+				return;
 			}
+			SaveEnded(true);
 		}
 	}
 
@@ -199,15 +235,25 @@ namespace Core
 		// the files read and judged; throws when a read does (low memory, a path that cannot be turned to text)
 		[[nodiscard]] std::shared_ptr<const SurveyText::Survey> Surveyed()
 		{
-			std::size_t     leftOut = 0;
-			bool            folderUnread = false;
-			const auto      files = ReadManifests(leftOut, folderUnread);
-			const auto      read = FileText(kSwitches);
-			std::error_code ec;
-			// no file is every switch on; a file that is there and cannot be read is said so and never written over, and a file
-			// that cannot even be looked at counts as there: an error of exists() must never let a move in the menu write over it
+			std::size_t leftOut = 0;
+			bool        folderUnread = false;
+			const auto  files = ReadManifests(leftOut, folderUnread);
+			// the [Modules] section from the same bytes the [Mods] section came from at plugin load (Image); a read that failed then
+			// leaves no bytes, and the file counts as one that could not be read
+			std::optional<Image> image;
+			{
+				auto&            state = Get();
+				std::scoped_lock l{ state.lock };
+				image = std::move(state.atLoad);
+				state.atLoad.reset();
+			}
+			if (!image) {
+				SKSE::log::warn("switches: {} was not read at plugin load - every part runs and no switch is saved this session", kSwitches);
+			}
+			const auto& read = image ? image->text : std::optional<std::string>{};
+			// no file is every switch on; a file that is there and cannot be read is said so and never written over
 			const bool wide = read && SwitchesText::Wide(*read);
-			const bool unread = wide || (!read && (std::filesystem::exists(kSwitches, ec) || ec));
+			const bool unread = !image || wide || (!read && image->there);
 			// a UTF-16 file reads as no switch at all, every part on and no word why: it is a file that could not be read instead
 			const auto switches = wide ? std::string{} : read.value_or(std::string{});
 			// an old version's plugin or files are looked for per part; no part is built in yet
@@ -228,11 +274,15 @@ namespace Core
 
 	void ReadUserSwitches()
 	{
+		Image           image;
+		std::error_code ec;
+		image.text = FileText(kSwitches);
+		// a file that cannot even be looked at counts as there: an error of exists() must never let a move in the menu write over it
+		image.there = image.text || std::filesystem::exists(kSwitches, ec) || ec;
 		SwitchesText::Users users;
-		const auto          read = FileText(kSwitches);
 		// a UTF-16 file reads as every mod on, the way the survey takes it as a file that could not be read
-		if (read && !SwitchesText::Wide(*read)) {
-			users = SwitchesText::ParseUsers(*read);
+		if (image.text && !SwitchesText::Wide(*image.text)) {
+			users = SwitchesText::ParseUsers(*image.text);
 		}
 		for (const auto& problem : users.problems) {
 			SKSE::log::warn("Settings.ini [Mods] {}", problem);
@@ -241,6 +291,7 @@ namespace Core
 		std::scoped_lock l{ state.lock };
 		state.usersAtStart = users;
 		state.users = std::move(users);
+		state.atLoad = std::move(image);
 	}
 
 	void Look()
@@ -336,7 +387,12 @@ namespace Core
 		// to be queued by the caller, outside the lock
 		[[nodiscard]] bool NeedsSave(State& a_state)
 		{
-			if (a_state.saveQueued || a_state.survey->switchesUnread) {
+			if (a_state.survey->switchesUnread) {
+				a_state.save = SaveState::kRefused;
+				return false;
+			}
+			a_state.save = SaveState::kPending;
+			if (a_state.saveQueued) {
 				return false;
 			}
 			a_state.saveQueued = true;
@@ -346,13 +402,30 @@ namespace Core
 		// the menu draws on the render thread and DevBench answers on its own: the file is written by one main-thread task
 		void QueueSave()
 		{
-			if (!Later("switches save", []() { SaveSwitches(); })) {
+			const bool queued = Later("switches save", []() {
+				try {
+					SaveSwitches();
+				} catch (...) {
+					// a save stopped part way is no save: said so, and the error goes on to the task's own guard
+					SaveEnded(false);
+					throw;
+				}
+			});
+			if (!queued) {
 				auto&            state = Get();
 				std::scoped_lock l{ state.lock };
 				state.saveQueued = false;
+				state.save = SaveState::kFailed;
 				SKSE::log::warn("switches: the change could not reach the main thread - it is kept for this session but not saved");
 			}
 		}
+	}
+
+	SaveState SwitchesSave()
+	{
+		auto&            state = Get();
+		std::scoped_lock l{ state.lock };
+		return state.save;
 	}
 
 	bool SetSwitch(std::string_view a_part, bool a_on)
@@ -394,13 +467,13 @@ namespace Core
 		{
 			auto&            state = Get();
 			std::scoped_lock l{ state.lock };
-			const auto       name = SwitchesText::Trim(a_name);
-			auto&            lines = state.users.switches;
-			const auto       it = std::ranges::find_if(lines, [name](const auto& a_line) { return SwitchesText::Same(a_line.first, name); });
+			// the name as the interface took it (ApiRules::JudgeName: no space at either end), the one name the file keeps
+			auto&      lines = state.users.switches;
+			const auto it = std::ranges::find_if(lines, [a_name](const auto& a_line) { return SwitchesText::Same(a_line.first, a_name); });
 			if (it != lines.end()) {
 				it->second = a_on;
 			} else {
-				lines.emplace_back(std::string(name), a_on);
+				lines.emplace_back(std::string(a_name), a_on);
 			}
 			save = NeedsSave(state);
 		}
