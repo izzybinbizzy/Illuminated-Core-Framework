@@ -85,23 +85,32 @@ namespace Core
 			}
 		}
 
-		// what a moved switch does at the next start, said only once Settings.ini holds it: a save not made this session and one
-		// that failed say so in the warning red under the row, with what to do; one still being written says that
-		void NextStartLine(const SwitchesState& a_look, bool a_on)
+		// whether the switches shown are what the next start reads, said once at the top of the page while they may not be, with why
+		// and what to do: a switch moved back to this session's value after a failed save differs from the file, and its own row
+		// cannot show that
+		void RenderSaveState(const SwitchesState& a_look)
 		{
-			const char* why = nullptr;
-			if (a_look.block == SaveBlock::kSurveyFailed) {
-				why = T("Not saved: what is installed could not be worked out at this start. IlluminatedCore.log says why. Restart the game once that is fixed.");
-			} else if (a_look.block != SaveBlock::kNone) {
-				why = T("Not saved: Settings.ini could not be read. IlluminatedCore.log says why. Restart the game once it can be read.");
-			} else if (a_look.save == SaveState::kFailed) {
-				why = T("Not saved: Settings.ini could not be written. IlluminatedCore.log says why. Once that is fixed, moving any switch saves again.");
-			}
-			if (why) {
-				MenuStyle::Warning(why);
+			if (a_look.parts.empty() && Api::Callers().empty()) {
 				return;
 			}
+			if (a_look.block == SaveBlock::kSurveyFailed) {
+				MenuStyle::Warning(T("Switches are not saved this session: what is installed could not be worked out at this start. IlluminatedCore.log says why. Restart the game once that is fixed, then set the switches again."));
+			} else if (a_look.block != SaveBlock::kNone) {
+				MenuStyle::Warning(T("Switches are not saved this session: Settings.ini could not be read. IlluminatedCore.log says why. Restart the game once it can be read, then set the switches again."));
+			} else if (a_look.save == SaveState::kFailed) {
+				MenuStyle::Warning(T("The last switch change was not saved: Settings.ini could not be written, so the next start may not match the switches below. IlluminatedCore.log says why. Once that is fixed, moving any switch saves them all again."));
+			}
+		}
+
+		// what a moved switch does at the next start, said only once Settings.ini holds it; a switch not saved points at the reason
+		// at the top of the page, and one still being written says that
+		void NextStartLine(const SwitchesState& a_look, bool a_on)
+		{
 			SameLine(0.0f, 12.0f);
+			if (a_look.block != SaveBlock::kNone || a_look.save == SaveState::kFailed) {
+				TextColored(MenuStyle::kBad, "%s", T("not saved - the reason is at the top of the page"));
+				return;
+			}
 			TextColored(kMuted, "%s",
 				a_look.save == SaveState::kPending ? T("being saved") : a_on ? T("on from the next game start") :
 																			   T("off from the next game start"));
@@ -146,6 +155,7 @@ namespace Core
 
 			Header(Icon::kList, T("Installed"));
 			TextColored(kMuted, "%s", Fill(T("Illuminated Core Framework {}"), ManifestText::Shown(VersionNow())).c_str());
+			RenderSaveState(look);
 			if (survey->rows.empty()) {
 				// nothing installed, or files that could not be used: the second is sent on to the page that says why
 				MenuStyle::Note(survey->filesFound ? T("No mod's part runs. What was wrong when the game started is on the Problems found page.") :
@@ -173,7 +183,7 @@ namespace Core
 				SameLine(0.0f, 12.0f);
 				TextColored(row.state == SurveyText::State::kStaysOff ? MenuStyle::kBad : kMuted, "%s", StateWords(row.state));
 				// what the next start does, only where it differs from this session. A switch not saved (Kernel.cpp SetSwitch) leaves
-				// the next start as it was, and the line says so with what to do
+				// the next start as it was: the line says so, and the top of the page says why and what to do
 				if (switchable && on != (row.state != SurveyText::State::kSwitchedOff)) {
 					NextStartLine(look, on);
 				}
