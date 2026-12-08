@@ -348,8 +348,9 @@ namespace Core
 		auto&            state = Get();
 		std::scoped_lock l{ state.lock };
 		// the file's [Modules] section was never taken in: a save now would write the parts' lines from nothing and lose them. A
-		// survey that judged the file unread keeps saving off too, whatever the plugin-load read left
-		if (failed) {
+		// survey that judged the file unread keeps saving off too, whatever the plugin-load read left. A file already unread keeps
+		// that reason: it is the one a restart must cure first, and DevBench's settingsFileUnread reads it
+		if (failed && state.block == SaveBlock::kNone) {
 			state.block = SaveBlock::kSurveyFailed;
 		} else if (survey->switchesUnread && state.block == SaveBlock::kNone) {
 			state.block = SaveBlock::kUnread;

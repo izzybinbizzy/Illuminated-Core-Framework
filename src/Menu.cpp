@@ -95,7 +95,7 @@ namespace Core
 			} else if (a_look.block != SaveBlock::kNone) {
 				why = T("Not saved: Settings.ini could not be read. IlluminatedCore.log says why. Restart the game once it can be read.");
 			} else if (a_look.save == SaveState::kFailed) {
-				why = T("Not saved: Settings.ini could not be written. IlluminatedCore.log says why. Moving any switch tries again.");
+				why = T("Not saved: Settings.ini could not be written. IlluminatedCore.log says why. Once that is fixed, moving any switch saves again.");
 			}
 			if (why) {
 				MenuStyle::Warning(why);
