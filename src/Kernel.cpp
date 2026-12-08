@@ -11,11 +11,14 @@
 
 #include <algorithm>
 #include <atomic>
+#include <cerrno>
+#include <cstdio>
 #include <filesystem>
 #include <fstream>
 #include <mutex>
 #include <optional>
 #include <string>
+#include <string_view>
 #include <system_error>
 
 namespace Core
@@ -177,6 +180,24 @@ namespace Core
 			}
 		}
 
+		// a text written in text mode (each line end two bytes on the disk): 0, or the cause of the first step that failed - EIO when
+		// a step failed and the C runtime gave no cause
+		[[nodiscard]] int WriteText(const std::string& a_path, std::string_view a_text)
+		{
+			std::FILE* file = nullptr;
+			if (const errno_t opened = fopen_s(&file, a_path.c_str(), "w"); opened != 0 || !file) {
+				return opened != 0 ? opened : EIO;
+			}
+			errno = 0;
+			const bool whole = std::fwrite(a_text.data(), 1, a_text.size(), file) == a_text.size();
+			int        cause = whole ? 0 : (errno != 0 ? errno : EIO);
+			errno = 0;
+			if (std::fclose(file) != 0 && cause == 0) {
+				cause = errno != 0 ? errno : EIO;
+			}
+			return cause;
+		}
+
 		// written beside the file and moved over it: a crash or a full disk mid-write leaves the old file, never half of one.
 		// a_change is the change the text is taken at, set before anything can fail, so the caller can end a stopped save with it
 		void WriteSwitches(std::uint64_t& a_change)
@@ -206,16 +227,13 @@ namespace Core
 			const std::string tmp = std::string(kSwitches) + ".tmp";
 			std::error_code   ec;
 			std::filesystem::create_directories(std::filesystem::path(kSwitches).parent_path(), ec);
-			{
-				std::ofstream file(tmp, std::ios::trunc);
-				file << text;
-				file.close();
-				if (!file) {
-					SKSE::log::warn("switches: {} could not be written", kSwitches);
-					std::filesystem::remove(tmp, ec);
-					SaveEnded(false, a_change);
-					return;
-				}
+			// through the C runtime's own file in text mode: each step that fails hands back its cause (a full disk, no permission),
+			// and the log names it - a stream says only that it failed
+			if (const int cause = WriteText(tmp, text); cause != 0) {
+				SKSE::log::warn("switches: {} could not be written ({})", kSwitches, std::generic_category().message(cause));
+				std::filesystem::remove(tmp, ec);
+				SaveEnded(false, a_change);
+				return;
 			}
 			if (std::filesystem::rename(tmp, kSwitches, ec); ec) {
 				SKSE::log::warn("switches: {} could not be replaced ({})", kSwitches, ec.message());
