@@ -65,10 +65,10 @@ namespace Core
 			}
 		}
 
-		[[nodiscard]] json SwitchesJson()
+		[[nodiscard]] json SwitchesJson(const SwitchesState& a_look)
 		{
 			json out = json::object();
-			for (const auto& [part, on] : SwitchesNow()) {
+			for (const auto& [part, on] : a_look.parts) {
 				out[std::string(part)] = on;
 			}
 			return out;
@@ -92,11 +92,12 @@ namespace Core
 		}
 
 		// the mods that named themselves through the script functions or the plugin interface (the list is copied under its lock)
-		[[nodiscard]] json UsersJson()
+		[[nodiscard]] json UsersJson(const SwitchesState& a_look)
 		{
 			json out = json::array();
 			for (const auto& user : Api::Callers()) {
-				out.push_back({ { "name", user.name }, { "author", user.author }, { "runs", !user.off }, { "switchNextStart", UserNextStart(user.name) } });
+				out.push_back({ { "name", user.name }, { "author", user.author }, { "runs", !user.off },
+					{ "switchNextStart", SwitchesText::IsOn(a_look.users, user.name) } });
 			}
 			return out;
 		}
@@ -115,10 +116,11 @@ namespace Core
 					{ "state", StateName(row.state) }, { "known", row.known }, { "namedTwice", row.twice } });
 			}
 			const auto lighting = LightingNow();
+			const auto look = SwitchesLook();
 			return json{ { "version", ManifestText::Shown(VersionNow()) }, { "lighting", lighting.name }, { "lightingRead", lighting.read },
 				{ "inverseSquare", lighting.inverseSquare }, { "lightLimitFix", lighting.lightLimitFix }, { "parts", std::move(parts) }, { "installed", std::move(rows) },
-				{ "switchesNextStart", SwitchesJson() }, { "settingsFileUnread", survey->switchesUnread }, { "switchesSave", SaveWord(SwitchesSave()) },
-				{ "problems", survey->problems }, { "users", UsersJson() },
+				{ "switchesNextStart", SwitchesJson(look) }, { "settingsFileUnread", !look.writable }, { "switchesSave", SaveWord(look.save) },
+				{ "problems", survey->problems }, { "users", UsersJson(look) },
 				{ "hookRowsWritten", Hooks::WrittenCount() }, { "hooks", HooksJson() } };
 		}
 
@@ -164,7 +166,8 @@ namespace Core
 				for (const auto& user : users) {
 					if (SwitchesText::Same(user.name, part)) {
 						SetUserSwitch(user.name, *value != 0.0);
-						return json{ { "ok", true }, { "mod", user.name }, { "save", SaveWord(SwitchesSave()) }, { "users", UsersJson() } };
+						const auto look = SwitchesLook();
+						return json{ { "ok", true }, { "mod", user.name }, { "save", SaveWord(look.save) }, { "users", UsersJson(look) } };
 					}
 					known.push_back(user.name);
 				}
@@ -175,7 +178,8 @@ namespace Core
 			}
 			// a Settings.ini that could not be read at the start is never written over ("refused"): the switch then holds for this
 			// session only
-			return json{ { "ok", true }, { "part", part }, { "save", SaveWord(SwitchesSave()) }, { "switchesNextStart", SwitchesJson() } };
+			const auto look = SwitchesLook();
+			return json{ { "ok", true }, { "part", part }, { "save", SaveWord(look.save) }, { "switchesNextStart", SwitchesJson(look) } };
 		}
 
 		void Control(void*, const char* a_args, void* a_sink, DevBenchAPI::WriteFn a_write) noexcept

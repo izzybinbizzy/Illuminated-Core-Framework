@@ -123,6 +123,8 @@ namespace Core
 			MenuStyle::Page page;
 			const auto      survey = SurveyNow();
 			const auto      switches = SwitchesNow();
+			// read apart from the survey: a survey that failed says nothing about whether Settings.ini was read whole
+			const bool writable = SwitchesWritable();
 
 			Header(Icon::kList, T("Installed"));
 			TextColored(kMuted, "%s", Fill(T("Illuminated Core Framework {}"), ManifestText::Shown(VersionNow())).c_str());
@@ -130,7 +132,7 @@ namespace Core
 				// nothing installed, or files that could not be used: the second is sent on to the page that says why
 				MenuStyle::Note(survey->filesFound ? T("No mod's part runs. What was wrong when the game started is on the Problems found page.") :
 													 T("No mod that needs Illuminated Core Framework is installed. Nothing runs."));
-				RenderUsers(survey->switchesUnread);
+				RenderUsers(!writable);
 				return;
 			}
 			int index = 0;
@@ -152,7 +154,7 @@ namespace Core
 					// kept for this session only and never written (Kernel.cpp SetSwitch): the next start does not change, and it says so
 					if (on != (row.state != SurveyText::State::kSwitchedOff)) {
 						SameLine(0.0f, 12.0f);
-						if (survey->switchesUnread) {
+						if (!writable) {
 							TextColored(MenuStyle::kBad, "%s", T("not saved: Settings.ini could not be read"));
 						} else {
 							TextColored(kMuted, "%s", on ? T("on from the next game start") : T("off from the next game start"));
@@ -162,7 +164,7 @@ namespace Core
 				SameLine(0.0f, 12.0f);
 				TextColored(row.state == SurveyText::State::kStaysOff ? MenuStyle::kBad : kMuted, "%s", StateWords(row.state));
 			}
-			RenderUsers(survey->switchesUnread);
+			RenderUsers(!writable);
 		}
 
 		void RenderProblems()

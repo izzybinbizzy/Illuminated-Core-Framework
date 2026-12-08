@@ -79,8 +79,11 @@ namespace Core
 			std::optional<Image> atLoad;
 			// the one box's text, kept from the survey until the game can show it
 			std::string box;
-			bool        saveQueued{ false };
-			SaveState   save{ SaveState::kNone };
+			// set only by the plugin-load read that took the file whole or found none: a read that failed, or none at all, keeps every
+			// save off for the session, whatever the survey later became (a survey that failed says nothing about the file)
+			bool      writable{ false };
+			bool      saveQueued{ false };
+			SaveState save{ SaveState::kNone };
 			// counts every switch moved: a save's end speaks for the file only when no switch moved after the change it wrote
 			std::uint64_t change{ 0 };
 		};
@@ -304,8 +307,11 @@ namespace Core
 		for (const auto& problem : users.problems) {
 			SKSE::log::warn("Settings.ini [Mods] {}", problem);
 		}
+		// the same judgment as the survey's (Surveyed): a file read whole that is no UTF-16, or no file at all
+		const bool       writable = image.text ? !SwitchesText::Wide(*image.text) : !image.there;
 		auto&            state = Get();
 		std::scoped_lock l{ state.lock };
+		state.writable = writable;
 		state.usersAtStart = users;
 		state.users = std::move(users);
 		state.atLoad = std::move(image);
@@ -400,12 +406,12 @@ namespace Core
 	namespace
 	{
 		// a switch was moved (under the lock): the file is written by one main-thread task, unless one is queued already or the file
-		// could not be read at the start - it holds switches this session never saw, and is not written over. True when a task is
-		// to be queued by the caller, outside the lock
+		// was not read whole at the start - it may hold switches this session never saw, and is not written over. True when a task
+		// is to be queued by the caller, outside the lock
 		[[nodiscard]] bool NeedsSave(State& a_state)
 		{
 			++a_state.change;
-			if (a_state.survey->switchesUnread) {
+			if (!a_state.writable) {
 				a_state.save = SaveState::kRefused;
 				return false;
 			}
@@ -436,6 +442,20 @@ namespace Core
 		auto&            state = Get();
 		std::scoped_lock l{ state.lock };
 		return state.save;
+	}
+
+	bool SwitchesWritable()
+	{
+		auto&            state = Get();
+		std::scoped_lock l{ state.lock };
+		return state.writable;
+	}
+
+	SwitchesState SwitchesLook()
+	{
+		auto&            state = Get();
+		std::scoped_lock l{ state.lock };
+		return { state.save, state.writable, state.switches, state.users };
 	}
 
 	bool SetSwitch(std::string_view a_part, bool a_on)
