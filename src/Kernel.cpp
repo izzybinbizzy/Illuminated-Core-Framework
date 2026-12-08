@@ -81,6 +81,8 @@ namespace Core
 			std::string box;
 			bool        saveQueued{ false };
 			SaveState   save{ SaveState::kNone };
+			// counts every switch moved: a save's end speaks for the file only when no switch moved after the change it wrote
+			std::uint64_t change{ 0 };
 		};
 
 		[[nodiscard]] State& Get()
@@ -161,25 +163,27 @@ namespace Core
 			return out;
 		}
 
-		// a save's end: saved only when no newer change is queued behind it (that one is still to come); a failure is kept until a
-		// later save gets through
-		void SaveEnded(bool a_ok)
+		// a save's end: it speaks for the file only when no switch moved after the change it wrote (a newer change is still to come,
+		// or could not reach the main thread and stays failed); a failure is kept until a later save gets through
+		void SaveEnded(bool a_ok, std::uint64_t a_change)
 		{
 			auto&            state = Get();
 			std::scoped_lock l{ state.lock };
-			if (!state.saveQueued) {
+			if (a_change == state.change) {
 				state.save = a_ok ? SaveState::kSaved : SaveState::kFailed;
 			}
 		}
 
-		// written beside the file and moved over it: a crash or a full disk mid-write leaves the old file, never half of one
-		void SaveSwitches()
+		// written beside the file and moved over it: a crash or a full disk mid-write leaves the old file, never half of one.
+		// a_change is the change the text is taken at, set before anything can fail, so the caller can end a stopped save with it
+		void WriteSwitches(std::uint64_t& a_change)
 		{
 			std::string text;
 			{
 				auto&            state = Get();
 				std::scoped_lock l{ state.lock };
 				state.saveQueued = false;
+				a_change = state.change;
 				text = SwitchesText::Text(state.switches, state.users.switches);
 			}
 			// the reader at the next start takes no file past kMostBytes: one written larger would lose every switch in it there. The
@@ -188,7 +192,7 @@ namespace Core
 			if (bytes > kMostBytes) {
 				SKSE::log::warn("switches: {} would be {} KB, past the {} KB the next start reads - the file is left as it was", kSwitches,
 					bytes / 1024, kMostBytes / 1024);
-				SaveEnded(false);
+				SaveEnded(false, a_change);
 				return;
 			}
 			const std::string tmp = std::string(kSwitches) + ".tmp";
@@ -201,17 +205,30 @@ namespace Core
 				if (!file) {
 					SKSE::log::warn("switches: {} could not be written", kSwitches);
 					std::filesystem::remove(tmp, ec);
-					SaveEnded(false);
+					SaveEnded(false, a_change);
 					return;
 				}
 			}
 			if (std::filesystem::rename(tmp, kSwitches, ec); ec) {
 				SKSE::log::warn("switches: {} could not be replaced ({})", kSwitches, ec.message());
 				std::filesystem::remove(tmp, ec);
-				SaveEnded(false);
+				SaveEnded(false, a_change);
 				return;
 			}
-			SaveEnded(true);
+			SaveEnded(true, a_change);
+		}
+
+		// the main-thread task: a save stopped part way is no save - said so for the change it was writing, and the error goes on
+		// to the task's own guard
+		void SaveSwitches()
+		{
+			std::uint64_t change = 0;
+			try {
+				WriteSwitches(change);
+			} catch (...) {
+				SaveEnded(false, change);
+				throw;
+			}
 		}
 	}
 
@@ -387,6 +404,7 @@ namespace Core
 		// to be queued by the caller, outside the lock
 		[[nodiscard]] bool NeedsSave(State& a_state)
 		{
+			++a_state.change;
 			if (a_state.survey->switchesUnread) {
 				a_state.save = SaveState::kRefused;
 				return false;
@@ -402,15 +420,7 @@ namespace Core
 		// the menu draws on the render thread and DevBench answers on its own: the file is written by one main-thread task
 		void QueueSave()
 		{
-			const bool queued = Later("switches save", []() {
-				try {
-					SaveSwitches();
-				} catch (...) {
-					// a save stopped part way is no save: said so, and the error goes on to the task's own guard
-					SaveEnded(false);
-					throw;
-				}
-			});
+			const bool queued = Later("switches save", []() { SaveSwitches(); });
 			if (!queued) {
 				auto&            state = Get();
 				std::scoped_lock l{ state.lock };
