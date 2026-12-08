@@ -252,7 +252,9 @@ namespace
 
 		// nothing installed: no row, no line, no box, every part's switch on
 		const auto none = look({});
-		CHECK(none.rows.empty() && none.problems.empty() && BoxText(none).empty() && Awake(none, kParts).empty());
+		CHECK(none.rows.empty() && none.problems.empty() && BoxText(none, true).empty() && Awake(none, kParts).empty());
+		// SKSE Menu Framework is required (his 1175): with nothing else to say, its line alone, and no page pointed at
+		CHECK(BoxText(none, false) == std::format("Illuminated Core Framework\n\n- {}", kNoMenu));
 		CHECK(none.switches.size() == 4 && std::ranges::all_of(none.switches, [](const auto& a_s) { return a_s.second; }));
 
 		// two mods, whatever order the folder gives them: the parts' order, both run
@@ -260,7 +262,7 @@ namespace
 			{ "illuminated.json", manifest("illuminated", "Illuminated - Spell Lighting NG", "4.0") } };
 		const auto              both = look(two);
 		CHECK(both.rows.size() == 2 && ItemAt(both.rows, 0).module == "illuminated" && ItemAt(both.rows, 1).module == "wards");
-		CHECK(both.problems.empty() && BoxText(both).empty());
+		CHECK(both.problems.empty() && BoxText(both, true).empty());
 		CHECK(Awake(both, kParts) == std::vector<std::string_view>{ "illuminated", "wards" });
 		CHECK(ItemAt(both.rows, 0).known && ItemAt(both.rows, 0).title == "Illuminated - Spell Lighting NG" &&
 			  ItemAt(both.rows, 0).dataVersion == Version{ { 4, 0, 0 } });
@@ -329,12 +331,17 @@ namespace
 			  "That version does not run with Illuminated Core Framework: it has to be updated or removed.");
 
 		// the box: the first lines in full, the rest counted, where the whole list is; every line plain and free of personal words
-		const auto box = BoxText(mixed, 2);
+		const auto box = BoxText(mixed, true, 2);
 		CHECK(box.starts_with("Illuminated Core Framework\n\n- ") && box.find("And 4 more.") != std::string::npos);
 		CHECK(box.ends_with("The whole list is on the Problems found page of the menu and in IlluminatedCore.log."));
-		CHECK(BoxText(clash).find("And ") == std::string::npos);
-		for (const auto* survey : { &clash, &dup, &mixed, &old, &alone }) {
-			for (const auto& line : survey->problems) {
+		CHECK(BoxText(clash, true).find("And ") == std::string::npos);
+		// without the menu framework: its line first, the survey's lines after it, and only the log pointed at
+		const auto bare = BoxText(mixed, false, 2);
+		CHECK(bare.starts_with(std::format("Illuminated Core Framework\n\n- {}\n- ", kNoMenu)) && bare.find("And 4 more.") != std::string::npos);
+		CHECK(bare.ends_with("\n\nThe whole list is in IlluminatedCore.log.") && bare.find("Problems found") == std::string::npos);
+		const std::vector<std::string> menuLine{ std::string(kNoMenu) };
+		for (const auto* lines : { &clash.problems, &dup.problems, &mixed.problems, &old.problems, &alone.problems, &menuLine }) {
+			for (const auto& line : *lines) {
 				const auto shown = " " + line + " ";
 				CHECK(std::ranges::all_of(line, [](char a_c) { return a_c >= ' ' && a_c <= '~'; }) && line.size() <= 320);
 				for (const char* word : { " you ", " your ", " I ", " my ", " he ", " she ", " they ", " them " }) {
@@ -357,17 +364,19 @@ namespace
 		// files found with none usable is told apart from nothing installed: an unread Settings.ini alone is no file found
 		CHECK(cut.filesFound && unread.filesFound && !Look({ {}, {}, kParts, kCoreNow, kFeatures, {}, true, 0, false }).filesFound);
 		// a look that failed: no row, one line, a box, and never the "nothing installed" reading
-		CHECK(Failed().rows.empty() && Failed().filesFound && Failed().problems.size() == 1 && !BoxText(Failed()).empty());
+		CHECK(Failed().rows.empty() && Failed().filesFound && Failed().problems.size() == 1 && !BoxText(Failed(), true).empty());
 		// with no mod reached at all the box still says so
-		CHECK(!BoxText(Look({ {}, {}, kParts, kCoreNow, kFeatures, {}, false, 0, true })).empty());
+		CHECK(!BoxText(Look({ {}, {}, kParts, kCoreNow, kFeatures, {}, false, 0, true }), true).empty());
 		// the box holds its first line always and a further line only while the lines fit its room
 		Survey longOnes;
 		longOnes.problems.assign(5, std::string(250, 'x'));
-		CHECK(BoxText(longOnes).find("And 3 more.") != std::string::npos);
+		CHECK(BoxText(longOnes, true).find("And 3 more.") != std::string::npos);
 		longOnes.problems.assign(2, std::string(900, 'x'));
-		CHECK(BoxText(longOnes).find("And 1 more.") != std::string::npos);
+		CHECK(BoxText(longOnes, true).find("And 1 more.") != std::string::npos);
 		longOnes.problems.assign(7, std::string(20, 'x'));
-		CHECK(BoxText(longOnes).find("And 2 more.") != std::string::npos);
+		CHECK(BoxText(longOnes, true).find("And 2 more.") != std::string::npos);
+		// the missing menu framework's line stands outside that count: the same lines are shown with it
+		CHECK(BoxText(longOnes, false).find("And 2 more.") != std::string::npos);
 
 		// many files, all hostile: nothing throws, every one is named
 		std::vector<File> flood;

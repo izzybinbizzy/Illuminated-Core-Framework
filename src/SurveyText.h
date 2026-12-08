@@ -243,14 +243,25 @@ namespace SurveyText
 	// the lines of a box may hold this many characters together: the game's message box has no scroll bar
 	inline constexpr std::size_t kBoxRoom = 600;
 
-	// the one box of a start: the first lines in full while they fit (the first always, a_most at most), the rest counted. Empty
-	// when there is nothing to say
-	[[nodiscard]] inline std::string BoxText(const Survey& a_survey, std::size_t a_most = 5)
+	// SKSE Menu Framework is a requirement of the core (his checklist 1175, "it is required"): the box's line when it did not load
+	inline constexpr std::string_view kNoMenu =
+		"SKSE Menu Framework is required and did not load. Install it from Nexus (mod 120352): until then there are no settings "
+		"pages, and Settings.ini still applies.";
+
+	// the one box of a start: the missing menu framework first (a_menu false), then the first lines in full while they fit (the
+	// first always, a_most at most), the rest counted. Empty when there is nothing to say
+	[[nodiscard]] inline std::string BoxText(const Survey& a_survey, bool a_menu, std::size_t a_most = 5)
 	{
-		if (a_survey.problems.empty()) {
+		if (a_survey.problems.empty() && a_menu) {
 			return {};
 		}
 		std::string out = std::format("{}\n", ManifestText::kCore);
+		if (!a_menu) {
+			out += std::format("\n- {}", kNoMenu);
+		}
+		if (a_survey.problems.empty()) {
+			return out;
+		}
 		std::size_t shown = 0;
 		std::size_t used = 0;
 		while (shown < std::min(a_most, a_survey.problems.size()) && (shown == 0 || used + a_survey.problems[shown].size() <= kBoxRoom)) {
@@ -260,7 +271,9 @@ namespace SurveyText
 		if (const auto rest = a_survey.problems.size() - shown; rest > 0) {
 			out += std::format("\n\nAnd {} more.", rest);
 		}
-		out += "\n\nThe whole list is on the Problems found page of the menu and in IlluminatedCore.log.";
+		// without the menu framework there is no Problems found page to point at
+		out += a_menu ? "\n\nThe whole list is on the Problems found page of the menu and in IlluminatedCore.log." :
+		                "\n\nThe whole list is in IlluminatedCore.log.";
 		return out;
 	}
 }

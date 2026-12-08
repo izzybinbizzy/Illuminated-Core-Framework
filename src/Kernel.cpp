@@ -9,6 +9,8 @@
 
 #include "Kernel.h"
 
+#include <Windows.h>
+
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
@@ -362,7 +364,12 @@ namespace Core
 		for (const auto& problem : survey->problems) {
 			SKSE::log::error("{}", problem);
 		}
-		auto             box = SurveyText::BoxText(*survey);
+		// a required mod (his checklist 1175): at post-load every SKSE plugin is loaded, so its module answers whether it did
+		const bool menu = ::GetModuleHandleW(L"SKSEMenuFramework") != nullptr;
+		if (!menu) {
+			SKSE::log::error("{}", SurveyText::kNoMenu);
+		}
+		auto             box = SurveyText::BoxText(*survey, menu);
 		auto&            state = Get();
 		std::scoped_lock l{ state.lock };
 		// the file's [Modules] section was never taken in: a save now would write the parts' lines from nothing and lose them. A

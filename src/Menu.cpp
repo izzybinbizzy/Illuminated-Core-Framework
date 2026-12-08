@@ -228,7 +228,8 @@ namespace Core
 	{
 		// its file being there is not enough: a framework that did not load takes every registration and does nothing with it
 		if (!SKSEMenuFramework::IsInstalled() || !GetMenuFrameworkModule()) {
-			SKSE::log::warn("SKSE Menu Framework is not installed or did not load, so there is no menu; Settings.ini still applies");
+			// the box at data load and the post-load survey's log line already said it is required (Kernel.cpp Look)
+			SKSE::log::error("SKSE Menu Framework is required and is not installed or did not load, so there is no menu; Settings.ini still applies");
 			return;
 		}
 		SKSEMenuFramework::SetSection(Translation::MenuName("Illuminated Core Framework"));

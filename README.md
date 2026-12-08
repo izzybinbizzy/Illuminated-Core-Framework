@@ -44,7 +44,8 @@ released.
 plain text, one line, at most 200 characters.
 
 ## Requires
-SKSE and Address Library for SKSE Plugins; SKSE Menu Framework for the menu. Skyrim VR: SKSE VR and the VR version of Address
+SKSE, Address Library for SKSE Plugins, SKSE Menu Framework, Mini's Micro-Systems Framework (MMSF) and Luma Utility - all
+required; without SKSE Menu Framework there is no menu and one box at the main menu says so. Skyrim VR: SKSE VR and the VR version of Address
 Library, with the VR build (a build on the wrong game stays off and says so in a box). The VR build is compiled, never played by
 the author.
 
