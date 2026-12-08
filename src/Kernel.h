@@ -114,7 +114,7 @@ namespace Core
 	};
 	[[nodiscard]] SaveState SwitchesSave();
 	// whether a moved switch may be written to Settings.ini this session: only once the plugin-load read took the file whole or
-	// found none; false before that read and after one that failed, whatever the survey became. Any thread
+	// found none; false before that read, after one that failed, and after a survey that failed. Any thread
 	[[nodiscard]] bool SwitchesWritable();
 	// the save state and every switch for the next start from one look under the kernel's lock, so a reader that shows them
 	// together (DevBench) never pairs a save word with switches moved after it. Any thread

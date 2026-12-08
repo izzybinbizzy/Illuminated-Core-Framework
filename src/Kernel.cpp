@@ -80,7 +80,7 @@ namespace Core
 			// the one box's text, kept from the survey until the game can show it
 			std::string box;
 			// set only by the plugin-load read that took the file whole or found none: a read that failed, or none at all, keeps every
-			// save off for the session, whatever the survey later became (a survey that failed says nothing about the file)
+			// save off for the session, and a survey that failed turns it off (it never took in the file's [Modules] section)
 			bool      writable{ false };
 			bool      saveQueued{ false };
 			SaveState save{ SaveState::kNone };
@@ -187,6 +187,11 @@ namespace Core
 				std::scoped_lock l{ state.lock };
 				state.saveQueued = false;
 				a_change = state.change;
+				// a save queued before a survey that failed: the parts' lines were never taken in, and the file is left as it was
+				if (!state.writable) {
+					state.save = SaveState::kRefused;
+					return;
+				}
 				text = SwitchesText::Text(state.switches, state.users.switches);
 			}
 			// the reader at the next start takes no file past kMostBytes: one written larger would lose every switch in it there. The
@@ -320,15 +325,18 @@ namespace Core
 	void Look()
 	{
 		std::shared_ptr<const SurveyText::Survey> survey;
+		bool                                      failed = false;
 		// a look that failed is said wherever a survey shows: an empty one would read as "nothing installed"
 		try {
 			survey = Surveyed();
 		} catch (const std::exception& e) {
 			SKSE::log::error("what is installed could not be worked out ({})", e.what());
 			survey = std::make_shared<const SurveyText::Survey>(SurveyText::Failed());
+			failed = true;
 		} catch (...) {
 			SKSE::log::error("what is installed could not be worked out (an unknown error)");
 			survey = std::make_shared<const SurveyText::Survey>(SurveyText::Failed());
+			failed = true;
 		}
 		for (const auto& problem : survey->problems) {
 			SKSE::log::error("{}", problem);
@@ -336,6 +344,10 @@ namespace Core
 		auto             box = SurveyText::BoxText(*survey);
 		auto&            state = Get();
 		std::scoped_lock l{ state.lock };
+		// the file's [Modules] section was never taken in: a save now would write the parts' lines from nothing and lose them
+		if (failed) {
+			state.writable = false;
+		}
 		state.switches = survey->switches;
 		state.box = std::move(box);
 		state.survey = std::move(survey);

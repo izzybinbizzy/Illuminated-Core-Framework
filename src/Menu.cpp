@@ -123,7 +123,7 @@ namespace Core
 			MenuStyle::Page page;
 			const auto      survey = SurveyNow();
 			const auto      switches = SwitchesNow();
-			// read apart from the survey: a survey that failed says nothing about whether Settings.ini was read whole
+			// the kernel's own flag: the survey alone does not say whether Settings.ini was read whole
 			const bool writable = SwitchesWritable();
 
 			Header(Icon::kList, T("Installed"));
