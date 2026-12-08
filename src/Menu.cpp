@@ -224,13 +224,27 @@ namespace Core
 		}
 	}
 
+	SurveyText::Menu MenuFramework()
+	{
+		if (REL::Module::IsVR()) {
+			return SurveyText::Menu::kNoneOnVr;
+		}
+		// its file being there is not enough: a framework that did not load takes every registration and does nothing with it
+		return SKSEMenuFramework::IsInstalled() && GetMenuFrameworkModule() ? SurveyText::Menu::kLoaded : SurveyText::Menu::kMissing;
+	}
+
 	void RegisterMenu()
 	{
-		// its file being there is not enough: a framework that did not load takes every registration and does nothing with it
-		if (!SKSEMenuFramework::IsInstalled() || !GetMenuFrameworkModule()) {
-			// the box at data load and the post-load survey's log line already said it is required (Kernel.cpp Look)
-			SKSE::log::error("SKSE Menu Framework is required and is not installed or did not load, so there is no menu; Settings.ini still applies");
+		switch (MenuFramework()) {
+		case SurveyText::Menu::kNoneOnVr:
+			SKSE::log::info("menu: SKSE Menu Framework has no Skyrim VR version, so there is no menu; Settings.ini applies");
 			return;
+		case SurveyText::Menu::kMissing:
+			// the post-load survey already logged it and put it in the box (Kernel.cpp Look)
+			SKSE::log::error("menu: no menu, since SKSE Menu Framework did not load; Settings.ini still applies");
+			return;
+		default:
+			break;
 		}
 		SKSEMenuFramework::SetSection(Translation::MenuName("Illuminated Core Framework"));
 		SKSEMenuFramework::AddSectionItem(Translation::MenuName("Installed"), Installed);

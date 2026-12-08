@@ -155,8 +155,10 @@ namespace Core
 	[[nodiscard]] LightingState LightingNow();
 
 	// ------------------------------------------------------------------ Menu.cpp / DevBench.cpp
-	void RegisterMenu();
-	void OfferToDevBench();
+	// SKSE Menu Framework loaded, missing, or none (Skyrim VR): the one test the survey's box, the menu and DevBench share
+	[[nodiscard]] SurveyText::Menu MenuFramework();
+	void                           RegisterMenu();
+	void                           OfferToDevBench();
 
 #ifdef CORE_PROBE
 	// ------------------------------------------------------------------ Probe.cpp: the test part, in the testing build only

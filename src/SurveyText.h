@@ -243,20 +243,40 @@ namespace SurveyText
 	// the lines of a box may hold this many characters together: the game's message box has no scroll bar
 	inline constexpr std::size_t kBoxRoom = 600;
 
-	// SKSE Menu Framework is a requirement of the core (his checklist 1175, "it is required"): the box's line when it did not load
+	// SKSE Menu Framework, a requirement of the core (his checklist 1175) on the games it is made for: it has no Skyrim VR version
+	enum class Menu
+	{
+		kLoaded,
+		kMissing,
+		kNoneOnVr
+	};
+
+	[[nodiscard]] constexpr std::string_view MenuWord(Menu a_menu) noexcept
+	{
+		switch (a_menu) {
+		case Menu::kLoaded:
+			return "loaded";
+		case Menu::kMissing:
+			return "missing";
+		default:
+			return "none on VR";
+		}
+	}
+
+	// the box's line when it did not load
 	inline constexpr std::string_view kNoMenu =
 		"SKSE Menu Framework is required and did not load. Install it from Nexus (mod 120352): until then there are no settings "
 		"pages, and Settings.ini still applies.";
 
-	// the one box of a start: the missing menu framework first (a_menu false), then the first lines in full while they fit (the
-	// first always, a_most at most), the rest counted. Empty when there is nothing to say
-	[[nodiscard]] inline std::string BoxText(const Survey& a_survey, bool a_menu, std::size_t a_most = 5)
+	// the one box of a start: a missing menu framework first, then the first lines in full while they fit (the first always,
+	// a_most at most), the rest counted. Empty when there is nothing to say
+	[[nodiscard]] inline std::string BoxText(const Survey& a_survey, Menu a_menu, std::size_t a_most = 5)
 	{
-		if (a_survey.problems.empty() && a_menu) {
+		if (a_survey.problems.empty() && a_menu != Menu::kMissing) {
 			return {};
 		}
 		std::string out = std::format("{}\n", ManifestText::kCore);
-		if (!a_menu) {
+		if (a_menu == Menu::kMissing) {
 			out += std::format("\n- {}", kNoMenu);
 		}
 		if (a_survey.problems.empty()) {
@@ -272,8 +292,8 @@ namespace SurveyText
 			out += std::format("\n\nAnd {} more.", rest);
 		}
 		// without the menu framework there is no Problems found page to point at
-		out += a_menu ? "\n\nThe whole list is on the Problems found page of the menu and in IlluminatedCore.log." :
-		                "\n\nThe whole list is in IlluminatedCore.log.";
+		out += a_menu == Menu::kLoaded ? "\n\nThe whole list is on the Problems found page of the menu and in IlluminatedCore.log." :
+		                                 "\n\nThe whole list is in IlluminatedCore.log.";
 		return out;
 	}
 }

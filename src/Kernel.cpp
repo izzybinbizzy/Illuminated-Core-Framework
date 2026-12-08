@@ -9,8 +9,6 @@
 
 #include "Kernel.h"
 
-#include <Windows.h>
-
 #include <algorithm>
 #include <atomic>
 #include <cerrno>
@@ -364,9 +362,9 @@ namespace Core
 		for (const auto& problem : survey->problems) {
 			SKSE::log::error("{}", problem);
 		}
-		// a required mod (his checklist 1175): at post-load every SKSE plugin is loaded, so its module answers whether it did
-		const bool menu = ::GetModuleHandleW(L"SKSEMenuFramework") != nullptr;
-		if (!menu) {
+		// at post-load every SKSE plugin is loaded, so the menu framework's module answers whether it did
+		const auto menu = MenuFramework();
+		if (menu == SurveyText::Menu::kMissing) {
 			SKSE::log::error("{}", SurveyText::kNoMenu);
 		}
 		auto             box = SurveyText::BoxText(*survey, menu);
