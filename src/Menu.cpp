@@ -88,9 +88,9 @@ namespace Core
 		// whether the switches shown are what the next start reads, said once at the top of the page while they may not be, with why
 		// and what to do: a switch moved back to this session's value after a failed save differs from the file, and its own row
 		// cannot show that
-		void RenderSaveState(const SwitchesState& a_look)
+		void RenderSaveState(const SwitchesState& a_look, const std::vector<Api::Caller>& a_users)
 		{
-			if (a_look.parts.empty() && Api::Callers().empty()) {
+			if (a_look.parts.empty() && a_users.empty()) {
 				return;
 			}
 			if (a_look.block == SaveBlock::kSurveyFailed) {
@@ -98,7 +98,7 @@ namespace Core
 			} else if (a_look.block != SaveBlock::kNone) {
 				MenuStyle::Warning(T("Switches are not saved this session: Settings.ini could not be read. IlluminatedCore.log says why. Restart the game once it can be read, then set the switches again."));
 			} else if (a_look.save == SaveState::kFailed) {
-				MenuStyle::Warning(T("The last switch change was not saved: Settings.ini could not be written, so the next start may not match the switches below. IlluminatedCore.log says why. Once that is fixed, moving any switch saves them all again."));
+				MenuStyle::Warning(T("The last switch change was not saved to Settings.ini, so the next start may not match the switches below. IlluminatedCore.log says why. Once that is fixed, moving any switch saves them all again."));
 			}
 		}
 
@@ -118,15 +118,14 @@ namespace Core
 
 		// every mod that uses the framework through its plugin interface or its script functions, as it named itself, each with its
 		// own switch for the next game start
-		void RenderUsers(const SwitchesState& a_look)
+		void RenderUsers(const SwitchesState& a_look, const std::vector<Api::Caller>& a_users)
 		{
-			const auto users = Api::Callers();
-			if (users.empty()) {
+			if (a_users.empty()) {
 				return;
 			}
 			Header(Icon::kList, T("Mods using the framework"));
 			int index = 0;
-			for (const auto& user : users) {
+			for (const auto& user : a_users) {
 				const auto label = user.author.empty() ? user.name : Fill(T("{} by {}"), user.name, user.author);
 				// its own id, apart from the parts' rows above
 				const ScopedID id{ 10000 + index++ };
@@ -152,15 +151,17 @@ namespace Core
 			// was read whole
 			const auto  look = SwitchesLook();
 			const auto& switches = look.parts;
+			// every mod using the interface, read once for the page
+			const auto users = Api::Callers();
 
 			Header(Icon::kList, T("Installed"));
 			TextColored(kMuted, "%s", Fill(T("Illuminated Core Framework {}"), ManifestText::Shown(VersionNow())).c_str());
-			RenderSaveState(look);
+			RenderSaveState(look, users);
 			if (survey->rows.empty()) {
 				// nothing installed, or files that could not be used: the second is sent on to the page that says why
 				MenuStyle::Note(survey->filesFound ? T("No mod's part runs. What was wrong when the game started is on the Problems found page.") :
 													 T("No mod that needs Illuminated Core Framework is installed. Nothing runs."));
-				RenderUsers(look);
+				RenderUsers(look, users);
 				return;
 			}
 			int index = 0;
@@ -188,7 +189,7 @@ namespace Core
 					NextStartLine(look, on);
 				}
 			}
-			RenderUsers(look);
+			RenderUsers(look, users);
 		}
 
 		void RenderProblems()
