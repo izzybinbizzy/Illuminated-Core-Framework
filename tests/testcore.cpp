@@ -340,7 +340,7 @@ namespace
 		const std::string unusable = R"({"MMSFManifest":true,"id":"IlluminatedSpellLightingNG","version":"4.0","compatibility":[7]})";
 		CHECK(line(lit, { unusable }) ==
 			  "Illuminated's MMSF settings file (the one with the id \"IlluminatedSpellLightingNG\") cannot be used: its \"compatibility\" holds an "
-			  "entry that is not one { }. It stays off until the mod is installed again.");
+			  "entry that is not one { }. It stays off until the mod is updated or installed again.");
 		// no line carries a personal word
 		for (const auto& text : { line(lit, { own("3") }), line(ModuleText("x", "X"), { MmsfText("X", "1") }), line(lit, { own("4", "2") }), line(lit, {}),
 				 line(lit, { own("4"), own("4") }), line(lit, { unusable }) }) {
@@ -366,10 +366,12 @@ namespace
 		CHECK(IsOn(Parse("", kModules), "wards") && Parse("", kModules).problems.empty());
 		// each line that cannot be used is named with its number, and the rest is still read
 		const auto bad = Parse("[Modules]\nwards\narcane = on\ncreatures = perhaps\nwards = off\nwards = on\n", kModules);
-		CHECK(bad.problems.size() == 4 && bad.switches.size() == 1 && !IsOn(bad, "wards") && IsOn(bad, "creatures"));
-		CHECK(ItemAt(bad.problems, 0) == "line 2: no = on this line" && ItemAt(bad.problems, 1) == "line 3: no part of this name");
-		CHECK(ItemAt(bad.problems, 2) == "line 4: creatures is neither on nor off; it stays on");
-		CHECK(ItemAt(bad.problems, 3) == "line 6: wards is written twice; the first stays");
+		CHECK(bad.problems.size() == 3 && bad.switches.size() == 1 && !IsOn(bad, "wards") && IsOn(bad, "creatures"));
+		CHECK(ItemAt(bad.problems, 0) == "line 2: no = on this line" && ItemAt(bad.problems, 1) == "line 4: creatures is neither on nor off; it stays on");
+		CHECK(ItemAt(bad.problems, 2) == "line 6: wards is written twice; the first stays");
+		// a well-formed line for a part this core does not have is a note, never a problem: it is kept (below), so a problem would
+		// put the box up at every start with nothing in the menu to clear it
+		CHECK(bad.notes == std::vector<std::string>{ "line 3: no part of this name in this version; its switch is kept for a version that has it" });
 		// what is written reads back the same
 		constexpr std::array<std::pair<std::string_view, bool>, 3> kSaved{ { { "illuminated", true }, { "wards", false }, { "creatures", true } } };
 		const auto                                                 text = Text(kSaved);
@@ -390,14 +392,17 @@ namespace
 		CHECK(backUsers.problems.empty() && backUsers.switches.size() == 2 && !IsOn(backUsers, "Glow Plus") && IsOn(backUsers, "Other Mod"));
 		CHECK(Parse(both, kModules).problems.empty() && !IsOn(Parse(both, kModules), "wards") && text.find("[Mods]") == std::string::npos);
 		CHECK(ParseUsers("").switches.empty() && ParseUsers(text).switches.empty() && both.find("you") == std::string::npos);
-		// a part this core does not have (a newer or older core's, one typed ahead of its mod): still named as a problem, and its
-		// switch kept as written, once, so a save writes it back - a later core that has the part finds the player's switch
+		// a part this core does not have (a newer or older core's, one typed ahead of its mod): named in a note, and its switch kept
+		// as written, once, so a save writes it back - a later core that has the part finds the player's switch. A second line for
+		// it, or one that is no on / off, is a problem and is not kept (a save then drops it, so it never names itself for good)
 		const auto ahead = Parse("[Modules]\nwards = off\nLanterns = off\nlanterns = on\nghost = maybe\n = on\n", kModules);
-		CHECK(ahead.problems.size() == 4 && ahead.others.size() == 1 && ItemAt(ahead.others, 0) == std::pair<std::string, bool>{ "Lanterns", false });
-		CHECK(bad.others.size() == 1 && ItemAt(bad.others, 0) == std::pair<std::string, bool>{ "arcane", true } && read.others.empty());
+		CHECK(ahead.problems.size() == 3 && ahead.notes.size() == 1 && ahead.others.size() == 1 &&
+			  ItemAt(ahead.others, 0) == std::pair<std::string, bool>{ "Lanterns", false });
+		CHECK(bad.others.size() == 1 && ItemAt(bad.others, 0) == std::pair<std::string, bool>{ "arcane", true } && read.others.empty() && read.notes.empty());
 		const auto kept = Text(kSaved, kUsers, ahead.others);
 		const auto keptBack = Parse(kept, kModules);
-		CHECK(keptBack.switches.size() == 3 && !IsOn(keptBack, "wards") && keptBack.others == ahead.others && keptBack.problems.size() == 1);
+		CHECK(keptBack.switches.size() == 3 && !IsOn(keptBack, "wards") && keptBack.others == ahead.others && keptBack.problems.empty() &&
+			  keptBack.notes.size() == 1);
 		constexpr std::array<std::string_view, 4> kLater{ "illuminated", "wards", "creatures", "lanterns" };
 		CHECK(!IsOn(Parse(kept, kLater), "lanterns") && Parse(kept, kLater).others.empty() && ParseUsers(kept).switches.size() == 2);
 	}
@@ -458,6 +463,10 @@ namespace
 		CHECK(state(off, "wards") == State::kSwitchedOff && state(off, "illuminated") == State::kRuns && off.problems.empty());
 		CHECK(Awake(off, kParts) == std::vector<std::string_view>{ "illuminated" });
 		CHECK(ItemAt(off.switches, 2) == std::pair<std::string_view, bool>{ "wards", false } && ItemAt(off.switches, 0).second);
+		// a switch kept for a part this core does not have: on the page and in the log, never in the box (a save writes it back)
+		const auto keptLine = look(two, versions, "[Modules]\nlanterns = off\n");
+		CHECK(keptLine.problems.size() == 1 && keptLine.boxLines.empty() && BoxText(keptLine, Menu::kLoaded).empty() &&
+			  ItemAt(keptLine.problems, 0).starts_with("Settings.ini, line 2: no part of this name in this version"));
 
 		// the two lighting mods together: neither runs, one line names both, the other parts run
 		const std::vector<File> lit{ { "relight.json", manifest("relight", "RELight - Spell Lighting NG") },

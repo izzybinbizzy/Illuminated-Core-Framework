@@ -74,6 +74,9 @@ namespace SwitchesText
 		// a well-formed line naming a part this core does not have (a newer or older version's part, one typed ahead of its mod):
 		// kept as written, so a save writes it back and a later core that has the part finds the player's switch
 		std::vector<std::pair<std::string, bool>> others{};
+		// each kept line, with its line number: for the page and the log, never a box - a line every save writes back would
+		// otherwise name itself at every start with nothing in the menu to clear it
+		std::vector<std::string> notes{};
 	};
 
 	// a_modules: the ids this core knows; the views in the result point into it
@@ -109,11 +112,13 @@ namespace SwitchesText
 				continue;
 			}
 			if (known == a_modules.end()) {
-				out.problems.push_back(std::format("line {}: no part of this name", number));
 				const auto other = OnOff(Trim(line.substr(eq + 1)));
 				if (!key.empty() && other &&
 					std::ranges::none_of(out.others, [key](const auto& a_line) { return Same(a_line.first, key); })) {
 					out.others.emplace_back(std::string(key), *other);
+					out.notes.push_back(std::format("line {}: no part of this name in this version; its switch is kept for a version that has it", number));
+				} else {
+					out.problems.push_back(std::format("line {}: no part of this name", number));
 				}
 				continue;
 			}

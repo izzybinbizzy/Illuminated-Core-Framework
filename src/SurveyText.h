@@ -274,6 +274,10 @@ namespace SurveyText
 		for (const auto& problem : file.problems) {
 			say(std::format("Settings.ini, {}.", problem));
 		}
+		// a switch kept for a part this core does not have: on the page and in the log, never in the box (every save writes it back)
+		for (const auto& note : file.notes) {
+			say(std::format("Settings.ini, {}.", note), false);
+		}
 		return out;
 	}
 

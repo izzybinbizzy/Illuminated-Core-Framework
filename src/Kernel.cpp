@@ -313,6 +313,8 @@ namespace Core
 		// a_change is the change the text is taken at, set before anything can fail, so the caller can end a stopped save with it
 		void WriteSwitches(std::uint64_t& a_change)
 		{
+			// the file is written as text, so each line's end goes to the disk as two bytes (CR LF): its size is counted that way
+			const auto onDisk = [](const std::string& a_text) { return a_text.size() + static_cast<std::size_t>(std::ranges::count(a_text, '\n')); };
 			std::string text;
 			{
 				auto&            state = Get();
@@ -325,10 +327,18 @@ namespace Core
 					return;
 				}
 				text = SwitchesText::Text(state.switches, state.users.switches, state.otherParts);
+				// the kept lines of parts this core does not have are the player's at most: they never cost a save of this core's own
+				// switches. A file that would pass the size the next start reads goes without them, said once in the log
+				if (onDisk(text) > kMostBytes && !state.otherParts.empty()) {
+					SKSE::log::warn("switches: {} lines of parts this core does not have are left out of {}, or it would pass the {} KB the next "
+									"start reads",
+						state.otherParts.size(), kSwitches, kMostBytes / 1024);
+					state.otherParts.clear();
+					text = SwitchesText::Text(state.switches, state.users.switches);
+				}
 			}
-			// the reader at the next start takes no file past kMostBytes: one written larger would lose every switch in it there. The
-			// file is written as text, so each line's end goes to the disk as two bytes (CR LF): its size is counted that way
-			const auto bytes = text.size() + static_cast<std::size_t>(std::ranges::count(text, '\n'));
+			// the reader at the next start takes no file past kMostBytes: one written larger would lose every switch in it there
+			const auto bytes = onDisk(text);
 			if (bytes > kMostBytes) {
 				SKSE::log::warn("switches: {} would be {} KB, past the {} KB the next start reads - the file is left as it was", kSwitches,
 					bytes / 1024, kMostBytes / 1024);
@@ -450,6 +460,12 @@ namespace Core
 				ids.push_back(part.id);
 			}
 			otherParts = SwitchesText::Parse(*image.text, ids).others;
+			// a part's line, not a store of them: no more are carried than a Modules folder holds mods (kMostFiles)
+			if (otherParts.size() > kMostFiles) {
+				SKSE::log::warn("switches: {} holds {} lines of parts this core does not have; the first {} are kept", kSwitches, otherParts.size(),
+					kMostFiles);
+				otherParts.resize(kMostFiles);
+			}
 		}
 		for (const auto& problem : users.problems) {
 			SKSE::log::warn("Settings.ini [Mods] {}", problem);

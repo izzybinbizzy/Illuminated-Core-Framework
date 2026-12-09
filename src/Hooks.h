@@ -129,8 +129,12 @@ namespace Core::Hooks
 		}
 		// the room asked for at Init (kTrampolineBytes; none on VR, main.cpp) is the whole budget: a row past it, or a VR site some
 		// later row hands in, stands down here with a log line - a write with no room would stop the game at its first call
-		if (REL::Module::IsVR() || SKSE::GetTrampoline().free_size() < 14) {
-			NotWritten(Slot->Name(), a_where, "no trampoline room was asked for it at the start (kCallSiteRows)");
+		if (REL::Module::IsVR()) {
+			NotWritten(Slot->Name(), a_where, "no call site of the table was read on Skyrim VR, so no trampoline is asked for there");
+			return false;
+		}
+		if (SKSE::GetTrampoline().free_size() < 14) {
+			NotWritten(Slot->Name(), a_where, "the trampoline room asked for at the start is used up (kCallSiteRows counts one row less)");
 			return false;
 		}
 		const REL::Relocation<std::uintptr_t> at{ a_site->first, static_cast<std::ptrdiff_t>(a_site->second) };
