@@ -10,6 +10,7 @@
 #include "Kernel.h"
 
 #include "GameLighting.h"
+#include "IlluminatedCoreAPI.h"
 #include "ObjectRows.h"
 
 #include <atomic>
@@ -21,6 +22,9 @@ namespace Core
 				  static_cast<int>(GameLighting::Lighting::kVanilla) == 2);
 	static_assert(static_cast<int>(ObjectRows::Lighting::kCommunityShaders) == 0 && static_cast<int>(ObjectRows::Lighting::kENB) == 1 &&
 				  static_cast<int>(ObjectRows::Lighting::kVanilla) == 2);
+	// and the plugin interface's (the header other authors build on; Api.cpp hands the number across with a plain cast)
+	static_assert(static_cast<int>(IlluminatedCore::Lighting::kCommunityShaders) == 0 && static_cast<int>(IlluminatedCore::Lighting::kENB) == 1 &&
+				  static_cast<int>(IlluminatedCore::Lighting::kVanilla) == 2);
 
 	namespace
 	{

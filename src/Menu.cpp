@@ -168,7 +168,7 @@ namespace Core
 			}
 			int index = 0;
 			for (const auto& row : survey->rows) {
-				const auto name = std::format("{} {}", row.title, ManifestText::Shown(row.dataVersion));
+				const auto name = SurveyText::Named(row);
 				const auto it = std::ranges::find(switches, std::string_view(row.module), &std::pair<std::string_view, bool>::first);
 				// each row its own id: two mods may carry one name
 				const ScopedID id{ index++ };

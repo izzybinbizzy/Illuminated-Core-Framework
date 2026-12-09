@@ -126,7 +126,7 @@ namespace Core
 			}
 			json rows = json::array();
 			for (const auto& row : survey->rows) {
-				rows.push_back({ { "part", row.module }, { "title", row.title }, { "dataVersion", ManifestText::Shown(row.dataVersion) },
+				rows.push_back({ { "part", row.module }, { "title", row.title }, { "dataVersion", row.dataVersion ? json(ManifestText::Shown(*row.dataVersion)) : json(nullptr) },
 					{ "state", StateName(row.state) }, { "known", row.known }, { "namedTwice", row.twice } });
 			}
 			const auto lighting = LightingNow();
@@ -135,7 +135,7 @@ namespace Core
 				{ "inverseSquare", lighting.inverseSquare }, { "lightLimitFix", lighting.lightLimitFix }, { "parts", std::move(parts) }, { "installed", std::move(rows) },
 				{ "switchesNextStart", SwitchesJson(look) }, { "settingsFileUnread", look.block == SaveBlock::kUnread }, { "switchesSave", SaveWord(look.save) },
 				{ "switchesSaveOff", BlockWord(look.block) }, { "menuFramework", std::string(SurveyText::MenuWord(MenuFramework())) },
-				{ "problems", survey->problems }, { "users", UsersJson(look) },
+				{ "problems", survey->problems }, { "boxLines", survey->boxLines }, { "users", UsersJson(look) },
 				{ "hookRowsWritten", Hooks::WrittenCount() }, { "hooks", HooksJson() } };
 		}
 

@@ -171,4 +171,23 @@ namespace DimmerKit
 		a_dimmer->hiKeyTime = a_seconds;
 		a_dimmer->Start(0.0f);
 	}
+
+	// the dimmer stops writing its light's fade: the light holds the fade it has now, or the one the caller writes next (Creatures
+	// stops its dimmer before it writes an end fade by hand, CreatureLights.cpp, its death fade). With a_letGo the dimmer is also
+	// taken off its light and the caller's handle let go - a let-go whose light lives on (a clash's light handed back, Crossfire's
+	// share 5). The dimmer is taken off only while this light's own controller list still holds it (Hangs): a light the game may
+	// have let go is never read through the dimmer's target. Main thread
+	inline void Stop(RE::NiPointer<RE::NiInterpController>& a_dimmer, RE::NiLight* a_light, bool a_letGo)
+	{
+		if (!a_dimmer) {
+			return;
+		}
+		a_dimmer->Stop();
+		if (a_letGo) {
+			if (a_light && Detail::Hangs(a_light, a_dimmer.get())) {
+				a_dimmer->SetTarget(nullptr);
+			}
+			a_dimmer.reset();
+		}
+	}
 }

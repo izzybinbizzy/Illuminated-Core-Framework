@@ -23,6 +23,34 @@
 
 namespace Core::Api
 {
+	// the header other authors build on is a contract: every number it publishes is the kernel's own number, read across by a
+	// plain cast below. Each is held here, so a pulse shape, moment or version added or moved on one side only stops the build
+	// instead of changing what a plugin built on an older header asks for (the lighting's numbers: Lighting.cpp)
+	static_assert(IlluminatedCore::kInterfaceVersion == ApiRules::kInterfaceVersion);
+	static_assert(static_cast<std::size_t>(IlluminatedCore::Pulse::kRune) + 1 == Pulse::kNames.size());
+	static_assert(static_cast<int>(IlluminatedCore::Pulse::kNone) == static_cast<int>(Pulse::Kind::kNone) &&
+				  static_cast<int>(IlluminatedCore::Pulse::kFire) == static_cast<int>(Pulse::Kind::kFire) &&
+				  static_cast<int>(IlluminatedCore::Pulse::kFrost) == static_cast<int>(Pulse::Kind::kFrost) &&
+				  static_cast<int>(IlluminatedCore::Pulse::kShock) == static_cast<int>(Pulse::Kind::kShock) &&
+				  static_cast<int>(IlluminatedCore::Pulse::kHealing) == static_cast<int>(Pulse::Kind::kHealing) &&
+				  static_cast<int>(IlluminatedCore::Pulse::kAbsorbHealth) == static_cast<int>(Pulse::Kind::kAbsorbHealth) &&
+				  static_cast<int>(IlluminatedCore::Pulse::kAbsorbMagicka) == static_cast<int>(Pulse::Kind::kAbsorbMagicka) &&
+				  static_cast<int>(IlluminatedCore::Pulse::kAbsorbStamina) == static_cast<int>(Pulse::Kind::kAbsorbStamina) &&
+				  static_cast<int>(IlluminatedCore::Pulse::kPoison) == static_cast<int>(Pulse::Kind::kPoison) &&
+				  static_cast<int>(IlluminatedCore::Pulse::kIllusion) == static_cast<int>(Pulse::Kind::kIllusion) &&
+				  static_cast<int>(IlluminatedCore::Pulse::kConjuration) == static_cast<int>(Pulse::Kind::kConjuration) &&
+				  static_cast<int>(IlluminatedCore::Pulse::kAlteration) == static_cast<int>(Pulse::Kind::kAlteration) &&
+				  static_cast<int>(IlluminatedCore::Pulse::kMagelight) == static_cast<int>(Pulse::Kind::kMagelight) &&
+				  static_cast<int>(IlluminatedCore::Pulse::kWard) == static_cast<int>(Pulse::Kind::kWard) &&
+				  static_cast<int>(IlluminatedCore::Pulse::kRune) == static_cast<int>(Pulse::Kind::kRune));
+	static_assert(static_cast<int>(IlluminatedCore::Moment::kDataLoad) == static_cast<int>(Lifecycle::Moment::kDataLoad) &&
+				  static_cast<int>(IlluminatedCore::Moment::kAfterAllPlugins) == static_cast<int>(Lifecycle::Moment::kAfterAllPlugins) &&
+				  static_cast<int>(IlluminatedCore::Moment::kPreLoadGame) == static_cast<int>(Lifecycle::Moment::kPreLoadGame) &&
+				  static_cast<int>(IlluminatedCore::Moment::kNewGame) == static_cast<int>(Lifecycle::Moment::kNewGame) &&
+				  static_cast<int>(IlluminatedCore::Moment::kPostLoadGame) == static_cast<int>(Lifecycle::Moment::kPostLoadGame) &&
+				  static_cast<int>(IlluminatedCore::Moment::kLightsDropped) == static_cast<int>(Lifecycle::Moment::kLightsDropped) &&
+				  static_cast<std::size_t>(IlluminatedCore::Moment::kLightsDropped) + 1 == Lifecycle::kMoments);
+
 	namespace
 	{
 		using ApiRules::Stage;
@@ -58,15 +86,37 @@ namespace Core::Api
 		std::atomic<Stage> gStage{ Stage::kLoading };
 		// the game's main thread, taken at SKSEPluginLoad (Open), which SKSE calls on it; 0 before then
 		std::atomic<std::uint32_t> gMainThread{ 0 };
+		// the wrong game: the core's load stopped before Open, and no call is ever taken
+		std::atomic<bool> gIdle{ false };
 		// every caller's state: changed and read on the main thread (each function checks first); the lock keeps a reader on
 		// another thread (the menu's draw) from a half-written list
 		std::mutex         gLock;
 		std::vector<Entry> gCallers;
 
-		[[nodiscard]] bool OnMainThread() noexcept
+		// whether a call may go on from where it came: a refusal's answer, or none. SKSE loads every plugin's file before it calls
+		// any plugin's load, so another plugin's own SKSEPluginLoad can reach the table before the core's load ran: that is the
+		// wrong moment (kPostLoad is where the header says to call), not the wrong thread. The core's log is not open then; the
+		// answer alone tells the caller
+		[[nodiscard]] std::optional<APIResult> NotHere(std::string_view a_call)
 		{
+			if (gIdle.load()) {
+				SKSE::log::warn(
+					"{} refused: this build of Illuminated Core Framework is not for this game, so it stays idle (its box "
+					"names the build to install)",
+					a_call);
+				return APIResult::kWrongMoment;
+			}
 			const auto thread = gMainThread.load();
-			return thread != 0 && REX::W32::GetCurrentThreadId() == thread;
+			if (thread == 0) {
+				SKSE::log::warn("{} refused: {} - the core's own load has not run (call at SKSE's post-load message)", a_call,
+					ApiRules::Why(Verdict::kTooEarly));
+				return APIResult::kWrongMoment;
+			}
+			if (REX::W32::GetCurrentThreadId() != thread) {
+				SKSE::log::warn("{} refused: called off the game's main thread", a_call);
+				return APIResult::kWrongThread;
+			}
+			return std::nullopt;
 		}
 
 		// the handle is the caller's place in the list plus one, so 0 is never a handle
@@ -111,9 +161,8 @@ namespace Core::Api
 		APIResult Call(std::string_view a_call, IlluminatedCore::Handle a_handle, F&& a_work) noexcept
 		{
 			try {
-				if (!OnMainThread()) {
-					SKSE::log::warn("{} refused: called off the game's main thread", a_call);
-					return APIResult::kWrongThread;
+				if (const auto refused = NotHere(a_call)) {
+					return *refused;
 				}
 				const std::scoped_lock lock(gLock);
 				Entry*                 caller = Find(a_handle);
@@ -193,9 +242,8 @@ namespace Core::Api
 		APIResult RegisterAt(const char* a_name, const char* a_author, IlluminatedCore::Handle* a_out, bool a_script) noexcept
 		{
 			try {
-				if (!OnMainThread()) {
-					SKSE::log::warn("Register refused: called off the game's main thread");
-					return APIResult::kWrongThread;
+				if (const auto refused = NotHere("Register")) {
+					return *refused;
 				}
 				if (!a_out) {
 					return APIResult::kBadValue;
@@ -463,7 +511,7 @@ namespace Core::Api
 			return Scripted<RE::BSFixedString>("LastProblem", [&]() {
 				const std::scoped_lock lock(gLock);
 				const Entry*           caller = FindByName(a_mod.c_str() ? a_mod.c_str() : "");
-				return caller ? RE::BSFixedString(caller->problem) : RE::BSFixedString("that mod did not Register");
+				return caller ? RE::BSFixedString(caller->problem) : RE::BSFixedString("that mod is not registered: Register was refused (the core's log names why) or never called");
 			});
 		}
 
@@ -541,6 +589,11 @@ namespace Core::Api
 	{
 		gMainThread.store(REX::W32::GetCurrentThreadId());
 		gStage.store(Stage::kPostLoad);
+	}
+
+	void Idle()
+	{
+		gIdle.store(true);
 	}
 
 	void Seal()

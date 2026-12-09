@@ -126,14 +126,15 @@ SKSEPluginLoad(const SKSE::LoadInterface* a_skse)
 	SKSE::InitInfo info{};
 	info.logName = "IlluminatedCore";
 	// call-site rows are written long after this, and nobody knows yet which parts will wake: room for every call-site row the
-	// table names is asked for here, where SKSE hands it out (none while the table has none). A bare name, so the build's
-	// trampoline check reads the request
+	// table names is asked for here, where SKSE hands it out (none while the table has none; none on VR, where no call site of the
+	// table was read). Bare names, so the build's trampoline check reads the request
 	using Core::Hooks::kTrampolineBytes;
-	info.trampoline = kTrampolineBytes != 0;
-	info.trampolineSize = kTrampolineBytes;
+	info.trampolineSize = REL::Module::IsVR() ? 0 : kTrampolineBytes;
+	info.trampoline = info.trampolineSize != 0;
 	SKSE::Init(a_skse, info);
 	// the wrong game: loaded but idle (a false here adds SKSE's own "exit game?" box over the guard's)
 	if (!RuntimeGuard::RightGame("Illuminated Core Framework", "Illuminated Core Framework", "Illuminated Core Framework - VR")) {
+		Core::Api::Idle();
 		return true;
 	}
 	// the start line is the only work here that can throw (low memory): it never leaves the plugin

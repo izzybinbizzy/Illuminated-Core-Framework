@@ -2,8 +2,8 @@
 
 Copyright (C) 2026 izzydoingit. GPL-3.0-or-later, see `LICENSE`.
 
-One plugin for every Illuminated mod. Each mod's own download carries its data and a small manifest; the part of this plugin a
-manifest names runs only while that mod is installed.
+One plugin for every Illuminated mod. Each mod's own download carries its data, its MMSF manifest and a small module file; the
+part of this plugin a module file names runs only while that mod is installed.
 
 ## Where it stands
 The kernel only. It loads, reads the manifests and its own settings file, finds the lighting the game draws with once at data
@@ -18,30 +18,49 @@ released.
 
 ## What it does
 - When the game starts (SKSE's post-load message, before any hook of a part is written) it reads every
-  `SKSE\Plugins\IlluminatedCore\Modules\<part>.json` (at most 64 KB each): the part it names, the
-  mod's data version and the core versions that data runs on.
-- A part stays off, and is named in ONE message box at the main menu, on the menu's Problems found page and in
-  `IlluminatedCore.log`, when its file is broken, when this core does not have the part, when the data is older than this core
-  runs or needs a newer core, when one mod is installed twice, or when two mods that light the same spells are both installed.
+  `SKSE\Plugins\IlluminatedCore\Modules\<part>.json` (at most 64 KB each): the part it wakes and the MMSF manifest of the mod.
+  It then reads the MMSF manifests (`SKSE\Plugins\*settings.json`, the `.json` in lower case, as MMSF itself picks them - the
+  format of Mini's Micro-Systems Framework): the mod's version and the range of this core it runs with. A file MMSF passes
+  over (no `"MMSFManifest": true`, no `id` or `version`) is passed over here too, and no other mod's file is named as a fault.
+- A part stays off when its module file is broken, when this core does not have the part, when the mod's MMSF manifest is
+  missing, installed twice or one the core cannot use (such as a version of four numbers), when the mod is older than this core runs or needs a core outside this one, when one mod is
+  installed twice, or when two mods that light the same spells are both installed. Every one is on the menu's Problems found
+  page and in `IlluminatedCore.log`; the ONE message box at the main menu holds the ones MMSF's own box does not already say
+  (a range of the core not met and an id held twice are MMSF's) - and those too whenever MMSF may not have read the same files:
+  MMSF not loaded, the core's own MMSF manifest missing, doubled or from another version (said in a line of its own), or a
+  mod's MMSF manifest starting with a byte order mark.
 - A switch per part, and one per mod using the interface, on the menu's Installed page, kept in
   `SKSE\Plugins\IlluminatedCore\Settings.ini`; a change takes hold from the next game start.
 - With no mod installed it runs nothing: no hook, no event sink, no task.
 
-## A manifest
+## A mod's two files
+The module file, `SKSE\Plugins\IlluminatedCore\Modules\illuminated.json`:
 ```json
 {
-  "format": 1,
+  "format": 2,
   "module": "illuminated",
   "title": "Illuminated - Spell Lighting NG",
-  "dataVersion": "4.0",
-  "needsCore": "1.0.0",
-  "needsCoreMax": "1.99.99",
-  "needs": ["record-slots"],
-  "notice": "Illuminated - Spell Lighting NG 4.0 needs Illuminated Core Framework 1.0.0 or newer."
+  "mmsf": "IlluminatedSpellLightingNG",
+  "needs": ["record-slots"]
 }
 ```
-`needsCoreMax`, `needs` and `notice` are optional. `notice` is the line shown when the installed core is too old for the data:
-plain text, one line, at most 200 characters.
+`title` and `needs` are optional. `mmsf` is the `id` of the mod's MMSF manifest, which holds the versions:
+`SKSE\Plugins\IlluminatedSpellLightingNGsettings.json`:
+```json
+{
+  "MMSFManifest": true,
+  "id": "IlluminatedSpellLightingNG",
+  "version": "4.0.0",
+  "compatibility": [
+    { "id": "IlluminatedCoreFramework", "minimumVersion": "1.0.0", "maximumVersion": "1.99.99", "Required": true,
+      "notification": "Illuminated - Spell Lighting NG 4.0 needs Illuminated Core Framework 1.0.0 or newer." }
+  ]
+}
+```
+Nothing of the core is written inside the MMSF manifest: MMSF saves that file back from its own fields when one of its
+settings is changed. The core reads three version parts at most (`1`, `1.2`, `1.2.3`); `maximumVersion` and
+`notification` are optional, the notification plain text on one line, at most 200 characters. The core ships its own MMSF
+manifest, `IlluminatedCoreFrameworksettings.json`, so MMSF checks every mod's range itself.
 
 ## Requires
 SKSE, Address Library for SKSE Plugins, SKSE Menu Framework, Mini's Micro-Systems Framework (MMSF) and Luma Utility - all
@@ -58,7 +77,7 @@ SKSE Menu Framework > Illuminated Core Framework, saved to `Data\SKSE\Plugins\Il
 
 ## For other mods
 Three ways in, each kept working across versions (the wiki has every format and call):
-- Data files: a manifest of the mod's own, plus the data format of the part it uses.
+- Data files: a module file and an MMSF manifest of the mod's own (above), plus the data format of the part it uses.
 - Papyrus: `papyrus/IlluminatedCore.psc` (compiled `papyrus/Scripts/IlluminatedCore.pex`) - the core's version, the lighting
   found, whether a part is awake, shares, and the core's moments as the mod event `IlluminatedCore_Moment`.
   `papyrus/IlluminatedCoreExample.psc` is a small working example.
@@ -76,8 +95,9 @@ run `build.bat` once first (it fetches CommonLib into `lib\commonlibsse-ng` at t
 `git -C lib\commonlibsse-ng submodule update --init extern/openvr`, then `build.bat` with `GLOW_VR=1` set (a VR-only build).
 
 ## Credits
-A manifest's version range in both directions, the data's own message line and the refusal of a part named by two manifests
-follow Mini's Micro-Systems Framework by minizbot2012 (GPL-3.0): the method was learned from its source, none of its code is used.
+The versions and their checks are Mini's Micro-Systems Framework's by minizbot2012 (GPL-3.0): each mod declares them in an
+MMSF manifest, which MMSF reads and warns about, and the core reads the same files to decide which part runs. None of MMSF's
+code is used.
 
 ## Third-party files
 `src/SKSEMenuFramework.h` is SKSE Menu Framework's own header by Thiago Kaique, copied unchanged from

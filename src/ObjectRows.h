@@ -17,7 +17,9 @@
 //   pulse=fire / pulsedepth=0.5    a pulse shape of the kernel's (Pulse.h), played by the game's own dimmer: fire, frost, shock
 //                                  and poison as a 12-second loop (his 927), the others as their own loop
 // A note may follow a value: it starts at a # or ; with a space or tab before it, so a name or path holding " #" is cut there;
-// a line starting with # or ; is a note as a whole (the wiki's Patch-files page says the same).
+// a line starting with # or ; is a note as a whole (the wiki's Patch-files page says the same). model=, form= and point= may
+// come any number of times in a block; every other key once (color= and color.cs= are two keys), and a second one leaves the
+// block out, named.
 // Learned from Light Placer (its key and flag names, powerof3, GPL-3.0) and XEMI (the last file naming a thing wins, Mini,
 // GPL-3.0) - their wording and methods, none of their code (his 928). A fault is never silent: every line left out is named by
 // its line number, the word and, for an unknown key, the key it most likely misspells (875).
@@ -394,9 +396,12 @@ namespace ObjectRows
 		File               file;
 		std::optional<Row> row;
 		std::string        bad;  // why the open block is left out, empty while it is good
-		std::size_t        number = 0;
-		bool               formatSeen = false;
-		const auto         finish = [&]() {
+		// the one-value keys the open block has given, each with its line: a second color= (or color.cs=) in one block would
+		// silently win over the first, a typo no author would see, so it is named instead (model=, form= and point= add)
+		std::vector<std::pair<std::string, std::size_t>> given;
+		std::size_t                                      number = 0;
+		bool                                             formatSeen = false;
+		const auto                                       finish = [&]() {
 			if (!row) {
 				return;
 			}
@@ -424,6 +429,7 @@ namespace ObjectRows
 			}
 			row.reset();
 			bad.clear();
+			given.clear();
 		};
 		while (!a_text.empty()) {
 			const auto end = a_text.find('\n');
@@ -481,8 +487,17 @@ namespace ObjectRows
 			}
 			const auto& name = key->name;
 			const auto  where = key->lighting;
-			const auto  wrong = [&]() { bad = "line " + std::to_string(number) + ": " + std::string(rawKey) + "=" + std::string(value) + " does not read"; };
-			const auto  put = [&](auto& a_field, auto a_value) {
+			if (name != "model" && name != "form" && name != "point") {
+				const auto spelled = where ? name + "." + std::string(kLightingWords[*where]) : name;
+				if (const auto first = std::ranges::find(given, spelled, &std::pair<std::string, std::size_t>::first); first != given.end()) {
+					bad = "line " + std::to_string(number) + ": " + spelled + " is given a second time in one block (first at line " +
+					      std::to_string(first->second) + ")";
+					continue;
+				}
+				given.emplace_back(spelled, number);
+			}
+			const auto wrong = [&]() { bad = "line " + std::to_string(number) + ": " + std::string(rawKey) + "=" + std::string(value) + " does not read"; };
+			const auto put = [&](auto& a_field, auto a_value) {
 				if (where) {
 					a_field.own[*where] = a_value;
 				} else {

@@ -2,9 +2,9 @@
 // Copyright (C) 2026 izzydoingit
 // GPL-3.0-or-later; see the LICENSE file.
 //
-// One look at post-load, from text alone: the manifests found, the switches file, the old plugin files still loaded. Its result
-// is what the log, the menu's Installed and Problems found pages, the one message box and DevBench all show, so the four never
-// disagree. Nothing of the game in here (tests\testcore.cpp); every file is hostile input and nothing throws.
+// One look at post-load, from text alone: the module files found, the MMSF manifests they name, the switches file, the old plugin
+// files still loaded. Its result is what the log, the menu's Installed and Problems found pages, the one message box and DevBench
+// all show, so the four never disagree; the box leaves out only what MMSF's own box at the main menu already says. Nothing of the game in here (tests\testcore.cpp); every file is hostile input and nothing throws.
 
 #pragma once
 
@@ -27,6 +27,7 @@ namespace SurveyText
 {
 	using ManifestText::Known;
 	using ManifestText::Manifest;
+	using ManifestText::Mmsf;
 	using ManifestText::Verdict;
 	using ManifestText::Version;
 
@@ -61,6 +62,14 @@ namespace SurveyText
 		std::size_t leftOut{ 0 };
 		// the Modules folder is there but its listing stopped on an error: a mod's file may not have been reached
 		bool folderUnread{ false };
+		// every MMSF manifest of SKSE\Plugins (ManifestText::ParseMmsf), and whether that folder's listing stopped on an error
+		std::span<const Mmsf> mmsf{};
+		bool                  mmsfUnread{ false };
+		// MMSF's own plugin is loaded: only then does its box at the main menu say what ManifestText::MmsfSays leaves out of the
+		// core's. A player who left the requirement out gets those lines in the core's box, after a line naming the requirement
+		bool mmsfRuns{ true };
+		// MMSF manifests of SKSE\Plugins left unread because it holds more than a start reads
+		std::size_t mmsfLeftOut{ 0 };
 	};
 
 	enum class State : std::uint8_t
@@ -75,8 +84,9 @@ namespace SurveyText
 	{
 		std::string module{};
 		std::string title{};
-		Version     dataVersion{};
-		State       state{ State::kStaysOff };
+		// the mod's version from its MMSF manifest; none when that manifest is missing, held twice or cannot be used
+		std::optional<Version> dataVersion{};
+		State                  state{ State::kStaysOff };
 		// whether this core has the part at all, and whether two files name it: a row carries a switch only when known and not twice
 		bool known{ false };
 		bool twice{ false };
@@ -85,8 +95,11 @@ namespace SurveyText
 	struct Survey
 	{
 		std::vector<Row> rows{};
-		// every line the box, the Problems found page and the log show, the most serious first
+		// every line the Problems found page, the log and DevBench show, the most serious first
 		std::vector<std::string> problems{};
+		// the lines of problems the box shows, in the same order: all but what MMSF's own box already says (ManifestText::MmsfSays,
+		// while MMSF runs)
+		std::vector<std::string> boxLines{};
 		// every part this core has with its switch as the file gives it, in the parts' order: what a save writes back
 		std::vector<std::pair<std::string_view, bool>> switches{};
 		// Settings.ini could not be read: a switch moved this session is kept for the session and not written
@@ -95,17 +108,18 @@ namespace SurveyText
 		bool filesFound{ false };
 	};
 
+	// a row's name as the menu and the log show it: its title, and the mod's version when its MMSF manifest gave one
+	[[nodiscard]] inline std::string Named(const Row& a_row)
+	{
+		return a_row.dataVersion ? std::format("{} {}", a_row.title, ManifestText::Shown(*a_row.dataVersion)) : a_row.title;
+	}
+
 	namespace Detail
 	{
 		// a file's name as a line may show it: a name that is not plain text is not repeated
 		[[nodiscard]] inline std::string Shown(std::string_view a_name)
 		{
 			return ManifestText::Plain(a_name, 80) ? std::format("\"{}\"", a_name) : std::string("A file in the Modules folder");
-		}
-
-		[[nodiscard]] inline std::string Named(const Manifest& a_manifest)
-		{
-			return std::format("{} {}", a_manifest.title, ManifestText::Shown(a_manifest.dataVersion));
 		}
 	}
 
@@ -114,6 +128,13 @@ namespace SurveyText
 		Survey                   out;
 		std::vector<Manifest>    found;
 		std::vector<std::string> broken;
+		// a line for the page and the log, and for the box unless MMSF's box says it already
+		const auto say = [&](std::string a_line, bool a_box = true) {
+			if (a_box) {
+				out.boxLines.push_back(a_line);
+			}
+			out.problems.push_back(std::move(a_line));
+		};
 		for (const auto& file : a_in.files) {
 			if (!file.text) {
 				broken.push_back(std::format("{} could not be read. It is left out.", Detail::Shown(file.name)));
@@ -154,13 +175,33 @@ namespace SurveyText
 		}
 		const bool clash = lighting.size() > 1;
 
+		// a requirement left out: the core's parts still run (the core reads the MMSF manifests itself), but MMSF's own box is
+		// missing, so the lines it would have said go in the core's (below)
+		if (!a_in.mmsfRuns && !found.empty()) {
+			say(std::format("Mini's Micro-Systems Framework (MMSF) is not loaded. {} needs it: install it, then start the game again.",
+				ManifestText::kCore));
+		}
+		// MMSF measures every mod's range against the core's own manifest: missing, it warns that the core is not installed; held
+		// twice or from another version, it measures against the wrong core. Said once, and the range lines then stay in the box.
+		// Not found in a folder read only in part is not called missing: the line naming the unread folder says it
+		const auto coreCopies = ManifestText::FindMmsf(a_in.mmsf, ManifestText::kCoreId).count;
+		const bool partRead = a_in.mmsfUnread || a_in.mmsfLeftOut > 0;
+		if (a_in.mmsfRuns && !found.empty() && !ManifestText::CoreSeen(a_in.mmsf, a_in.core) && (coreCopies > 0 || !partRead)) {
+			say(coreCopies == 0 ?
+					std::format("{}'s own MMSF settings file ({}settings.json) is missing, so MMSF cannot check the mods that need it. "
+								"Install {} again.",
+						ManifestText::kCore, ManifestText::kCoreId, ManifestText::kCore) :
+					std::format("{}'s own MMSF settings file does not match this {} ({}): MMSF checks the mods that need it against "
+								"another version. Install {} again, and remove any other copy of {}settings.json.",
+						ManifestText::kCore, ManifestText::kCore, ManifestText::Shown(a_in.core), ManifestText::kCore, ManifestText::kCoreId));
+		}
 		const auto twice = ManifestText::Duplicates(found);
 		for (const auto& id : twice) {
-			out.problems.push_back(std::format(
+			say(std::format(
 				"Two files in the Modules folder name the part \"{}\": an old and a new copy of one mod. It stays off until one is removed.", id));
 		}
 		if (clash) {
-			out.problems.push_back(std::format("{} and {} are both installed. Both light the same spells, so neither runs. One of the two has to be removed.",
+			say(std::format("{} and {} are both installed. Both light the same spells, so neither runs. One of the two has to be removed.",
 				lighting[0]->title, lighting[1]->title));
 		}
 		// an old version's plugin that still runs always counts; its files alone only while no new data of that mod is installed
@@ -172,23 +213,25 @@ namespace SurveyText
 			if (!counts(old)) {
 				continue;
 			}
-			out.problems.push_back(old.runs ? std::format("A version of {} from before {} is still installed and keeps running (\"{}\"). Its part of {} stays "
-														  "off until that version is removed.",
-												  old.name, ManifestText::kCore, old.file, ManifestText::kCore) :
-											  std::format("Files of {} from a version before {} are installed (\"{}\"). That version does not run with {}: "
-														  "it has to be updated or removed.",
-												  old.name, ManifestText::kCore, old.file, ManifestText::kCore));
+			say(old.runs ? std::format("A version of {} from before {} is still installed and keeps running (\"{}\"). Its part of {} stays "
+									   "off until that version is removed.",
+							   old.name, ManifestText::kCore, old.file, ManifestText::kCore) :
+						   std::format("Files of {} from a version before {} are installed (\"{}\"). That version does not run with {}: "
+									   "it has to be updated or removed.",
+							   old.name, ManifestText::kCore, old.file, ManifestText::kCore));
 		}
 		for (const auto& manifest : found) {
 			const auto* known = ManifestText::Find(a_in.parts, manifest.module);
-			Row         row{ manifest.module, manifest.title, manifest.dataVersion, State::kRuns, known != nullptr, false };
-			const auto  verdict = ManifestText::Judge(manifest, a_in.parts, a_in.core, a_in.features);
+			const auto* own = ManifestText::OwnMmsf(manifest, a_in.mmsf);
+			Row         row{ manifest.module, manifest.title, own ? std::optional(own->version) : std::nullopt, State::kRuns, known != nullptr, false };
+			const auto  verdict = ManifestText::Judge(manifest, a_in.mmsf, a_in.parts, a_in.core, a_in.features);
 			if (std::ranges::find(twice, manifest.module) != twice.end()) {
 				row.state = State::kStaysOff;
 				row.twice = true;
 			} else if (verdict != Verdict::kRuns) {
 				row.state = State::kStaysOff;
-				out.problems.push_back(ManifestText::Line(manifest, verdict, a_in.parts, a_in.core, a_in.features));
+				say(ManifestText::Line(manifest, a_in.mmsf, verdict, a_in.parts, a_in.core, a_in.features),
+					!a_in.mmsfRuns || !ManifestText::MmsfSays(manifest, a_in.mmsf, verdict, a_in.core));
 			} else if (std::ranges::any_of(a_in.old, [&](const Old& a_old) { return a_old.runs && a_old.part == manifest.module; }) ||
 					   (clash && known && known->lighting)) {
 				row.state = State::kStaysOff;
@@ -197,22 +240,34 @@ namespace SurveyText
 			}
 			out.rows.push_back(std::move(row));
 		}
-		out.problems.insert(out.problems.end(), std::make_move_iterator(broken.begin()), std::make_move_iterator(broken.end()));
+		for (auto& line : broken) {
+			say(std::move(line));
+		}
 		out.filesFound = !a_in.files.empty() || a_in.folderUnread || a_in.leftOut > 0;
 		if (a_in.folderUnread) {
-			out.problems.emplace_back(
+			say(
 				"The Modules folder (SKSE\\Plugins\\IlluminatedCore\\Modules) could not be read to its end, so an installed mod may "
 				"be missing here. Check that the folder can be opened, then start the game again.");
 		}
 		if (a_in.leftOut > 0) {
-			out.problems.push_back(std::format("The Modules folder holds more files than are read at a start: {} left unread.", a_in.leftOut));
+			say(std::format("The Modules folder holds more files than are read at a start: {} left unread.", a_in.leftOut));
+		}
+		if (a_in.mmsfUnread) {
+			say("The SKSE\\Plugins folder could not be read to its end, so a mod's MMSF settings file may be missing here. Check that the "
+				"folder can be opened, then start the game again.");
+		}
+		if (a_in.mmsfLeftOut > 0) {
+			say(std::format(
+				"The SKSE\\Plugins folder holds more MMSF settings files than are read at a start: {} left unread, so a mod's "
+				"own may be missing here.",
+				a_in.mmsfLeftOut));
 		}
 		if (a_in.switchesUnread) {
 			out.switchesUnread = true;
-			out.problems.emplace_back("Settings.ini could not be read, so every switch counts as on. The file is left as it is until it can be read.");
+			say("Settings.ini could not be read, so every switch counts as on. The file is left as it is until it can be read.");
 		}
 		for (const auto& problem : file.problems) {
-			out.problems.push_back(std::format("Settings.ini, {}.", problem));
+			say(std::format("Settings.ini, {}.", problem));
 		}
 		return out;
 	}
@@ -225,6 +280,7 @@ namespace SurveyText
 		out.problems.emplace_back(
 			"What is installed could not be worked out when the game started, so no mod's part runs. IlluminatedCore.log names the "
 			"error. Start the game again.");
+		out.boxLines = out.problems;
 		return out;
 	}
 
@@ -268,27 +324,28 @@ namespace SurveyText
 		"SKSE Menu Framework is required and did not load. Install it from Nexus (mod 120352): until then there are no settings "
 		"pages, and Settings.ini still applies.";
 
-	// the one box of a start: a missing menu framework first, then the first lines in full while they fit (the first always,
-	// a_most at most), the rest counted. Empty when there is nothing to say
+	// the one box of a start: a missing menu framework first, then the first box lines in full while they fit (the first always,
+	// a_most at most), the rest counted. Empty when there is nothing MMSF's own box does not already say
 	[[nodiscard]] inline std::string BoxText(const Survey& a_survey, Menu a_menu, std::size_t a_most = 5)
 	{
-		if (a_survey.problems.empty() && a_menu != Menu::kMissing) {
+		const auto& lines = a_survey.boxLines;
+		if (lines.empty() && a_menu != Menu::kMissing) {
 			return {};
 		}
 		std::string out = std::format("{}\n", ManifestText::kCore);
 		if (a_menu == Menu::kMissing) {
 			out += std::format("\n- {}", kNoMenu);
 		}
-		if (a_survey.problems.empty()) {
+		if (lines.empty()) {
 			return out;
 		}
 		std::size_t shown = 0;
 		std::size_t used = 0;
-		while (shown < std::min(a_most, a_survey.problems.size()) && (shown == 0 || used + a_survey.problems[shown].size() <= kBoxRoom)) {
-			used += a_survey.problems[shown].size();
-			out += std::format("\n- {}", a_survey.problems[shown++]);
+		while (shown < std::min(a_most, lines.size()) && (shown == 0 || used + lines[shown].size() <= kBoxRoom)) {
+			used += lines[shown].size();
+			out += std::format("\n- {}", lines[shown++]);
 		}
-		if (const auto rest = a_survey.problems.size() - shown; rest > 0) {
+		if (const auto rest = lines.size() - shown; rest > 0) {
 			out += std::format("\n\nAnd {} more.", rest);
 		}
 		// without the menu framework there is no Problems found page to point at

@@ -68,7 +68,8 @@ namespace IlluminatedCore
 		kBadValue,
 		// the thing named does not exist (no such pulse, no such node on that reference, no such light)
 		kNotFound,
-		// the call came at a moment it may not (a hook-time call after post-load, a light before the game's data has loaded)
+		// the call came at a moment it may not (any call from a plugin's own SKSEPluginLoad, before the core's load ran; a hook-time
+		// call after post-load; a light before the game's data has loaded), or the core is idle because its build is not for this game
 		kWrongMoment,
 		// the feature exists in this header but this core does not do it yet
 		kNotYet,

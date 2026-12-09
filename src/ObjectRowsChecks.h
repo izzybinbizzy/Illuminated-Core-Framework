@@ -15,7 +15,7 @@ namespace ObjectRowsChecks
 	using Check = void (*)(bool a_ok, const char* a_what, int a_line);
 
 	// the checks one Run makes (raise it when checks are added)
-	inline constexpr int kCount = 91;
+	inline constexpr int kCount = 93;
 
 #define CORE_CHECK(...) a_check((__VA_ARGS__), #__VA_ARGS__, __LINE__)
 
@@ -110,6 +110,13 @@ namespace ObjectRowsChecks
 		}
 		const auto tooMany = Read(many);
 		CORE_CHECK(tooMany.rows.empty() && tooMany.faults.size() == 1);
+		// a one-value key given twice in one block is named, never the later one winning in silence; each lighting's key is its own,
+		// and the next block starts afresh
+		const auto twiceColor = Read("format=1\n[object]\nmodel=a.nif\ncolor=1,2,3\ncolor.cs=4,5,6\nColor=7,8,9\n");
+		CORE_CHECK(twiceColor.rows.empty() && twiceColor.faults.size() == 1 &&
+				   twiceColor.faults[0].text.find("line 6: color is given a second time in one block (first at line 4)") != std::string::npos);
+		const auto perBlock = Read("format=1\n[object]\nmodel=a.nif\ncolor=1,2,3\n[object]\nmodel=b.nif\ncolor=1,2,3\ncolor.enb=1,2,3\n");
+		CORE_CHECK(perBlock.rows.size() == 2 && perBlock.faults.empty());
 
 		// a model as compared everywhere
 		CORE_CHECK(NormalModel("Data/Meshes/Clutter/Jar.NIF") == "clutter\\jar.nif" && NormalModel("meshes\\a.nif") == "a.nif" && NormalModel("x/Y.nif") == "x\\y.nif" &&

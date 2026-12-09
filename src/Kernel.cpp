@@ -2,8 +2,9 @@
 // Copyright (C) 2026 izzydoingit
 // GPL-3.0-or-later; see the LICENSE file.
 //
-// What is installed: every data mod's manifest (SKSE\Plugins\IlluminatedCore\Modules\<part>.json) read once at post-load with the
-// switches file read once at plugin load, judged by the game-free SurveyText.h, and kept for the menu, DevBench and the log. It is read that early because
+// What is installed: every data mod's module file (SKSE\Plugins\IlluminatedCore\Modules\<part>.json) and every MMSF manifest
+// (SKSE\Plugins\*settings.json, where a mod's version and its range of the Core live) read once at post-load with the switches
+// file read once at plugin load, judged by the game-free SurveyText.h, and kept for the menu, DevBench and the log. It is read that early because
 // a part's hooks are written at post-load too, and only an awake part's are written. The one box waits for data load, when the
 // game can show it. A switch moved in the menu is written back here.
 
@@ -31,6 +32,10 @@ namespace Core
 		constexpr std::uintmax_t kMostBytes = 64 * 1024;
 		// one file per mod: a folder holding more than this is not read past it
 		constexpr std::size_t kMostFiles = 64;
+		// MMSF's manifests sit among every other plugin's files: only the names MMSF itself takes are opened
+		// (ManifestText::MmsfName), and no more of them than this
+		constexpr const char* kPlugins = "Data/SKSE/Plugins";
+		constexpr std::size_t kMostMmsfFiles = 512;
 
 		// the parts built into this version, each with the lowest data version it runs, and what a manifest may ask for by name
 		constexpr std::span<const ManifestText::Known> kParts{};
@@ -169,6 +174,79 @@ namespace Core
 			return out;
 		}
 
+		// every MMSF manifest of SKSE\Plugins: each file MMSF itself takes for one (ManifestText::MmsfName, judged on the name as
+		// Windows holds it, so no other mod's file name is turned to text first) read and parsed one at a time, so only the
+		// manifests are kept, never the texts. A file that is no MMSF manifest is passed over as MMSF passes it over, and nothing of
+		// another mod's file is ever named as a fault: a manifest the core cannot judge by keeps its id and the reason, which only a
+		// module naming that id shows. a_unread is set when the folder's listing stopped on an error; a_leftOut counts the manifests
+		// past the most a start reads
+		[[nodiscard]] std::vector<ManifestText::Mmsf> ReadMmsf(bool& a_unread, std::size_t& a_leftOut)
+		{
+			std::vector<ManifestText::Mmsf>     out;
+			std::error_code                     ec;
+			std::filesystem::directory_iterator it(kPlugins, ec);
+			if (ec) {
+				a_unread = true;
+				return out;
+			}
+			std::size_t opened = 0;
+			for (const std::filesystem::directory_iterator end; !ec && it != end; it.increment(ec)) {
+				if (!ManifestText::MmsfName(it->path().filename().native())) {
+					continue;
+				}
+				// a name that cannot be turned to text is passed over alone: it never stops the look
+				std::string name;
+				try {
+					name = Bytes(it->path().filename());
+				} catch (...) {
+					SKSE::log::info("MMSF: a file in {} whose name cannot be turned to text is passed over", kPlugins);
+					continue;
+				}
+				// its own error: one entry that cannot be looked at is logged and the read of the folder goes on (plugin coding.md
+				// section 3); a mod whose manifest it was then stays off as one whose manifest is missing
+				std::error_code entry;
+				const bool      file = it->is_regular_file(entry);
+				if (entry) {
+					SKSE::log::info("MMSF: {} could not be looked at, so it is not read", name);
+					continue;
+				}
+				if (!file) {
+					continue;
+				}
+				if (opened == kMostMmsfFiles) {
+					++a_leftOut;
+					continue;
+				}
+				++opened;
+				// other plugins' settings files end this way too, and some are large: a file past the size a manifest can be is passed
+				// over as no manifest (one line in the log), never read, and never logged as a fault
+				if (const auto size = it->file_size(entry); !entry && size > kMostBytes) {
+					SKSE::log::info("MMSF: {} is {} KB, past the {} KB an MMSF manifest the core reads may be: passed over", name, size / 1024, kMostBytes / 1024);
+					continue;
+				}
+				const auto text = FileText(it->path());
+				if (!text) {
+					SKSE::log::info("MMSF: {} could not be read, so it is not read as a manifest", name);
+					continue;
+				}
+				auto read = ManifestText::ParseMmsf(*text);
+				if (!read.mmsf) {
+					continue;
+				}
+				if (!read.mmsf->problem.empty()) {
+					SKSE::log::debug("MMSF: {} ({}) is kept with what the core cannot read in it: {}", name, read.mmsf->id, read.problem);
+				}
+				out.push_back(std::move(*read.mmsf));
+			}
+			if (ec) {
+				a_unread = true;
+			}
+			if (a_leftOut > 0) {
+				SKSE::log::warn("MMSF: {} holds more than {} MMSF manifests: {} are not read", kPlugins, kMostMmsfFiles, a_leftOut);
+			}
+			return out;
+		}
+
 		// a save's end: it speaks for the file only when no switch moved after the change it wrote (a newer change is still to come,
 		// or could not reach the main thread and stays failed); a failure is kept until a later save gets through
 		void SaveEnded(bool a_ok, std::uint64_t a_change)
@@ -281,6 +359,12 @@ namespace Core
 			std::size_t leftOut = 0;
 			bool        folderUnread = false;
 			const auto  files = ReadManifests(leftOut, folderUnread);
+			bool        mmsfUnread = false;
+			std::size_t mmsfLeftOut = 0;
+			const auto  mmsf = files.empty() ? std::vector<ManifestText::Mmsf>{} : ReadMmsf(mmsfUnread, mmsfLeftOut);
+			// MMSF's own plugin, by the file name its download installs (00_MMSF.dll, read off its Nexus download in his MO2): every
+			// SKSE plugin is loaded before post-load, so one that is not there now did not load
+			const bool mmsfRuns = REX::W32::GetModuleHandleW(L"00_MMSF.dll") != nullptr;
 			// the [Modules] section from the same bytes the [Mods] section came from at plugin load (Image); a read that failed then
 			// leaves no bytes, and the file counts as one that could not be read
 			std::optional<Image> image;
@@ -301,13 +385,13 @@ namespace Core
 			const auto switches = wide ? std::string{} : read.value_or(std::string{});
 			// an old version's plugin or files are looked for per part; no part is built in yet
 			auto survey = std::make_shared<const SurveyText::Survey>(
-				SurveyText::Look({ files, switches, kParts, VersionNow(), kFeatures, {}, unread, leftOut, folderUnread }));
+				SurveyText::Look({ files, switches, kParts, VersionNow(), kFeatures, {}, unread, leftOut, folderUnread, mmsf, mmsfUnread, mmsfRuns, mmsfLeftOut }));
 			if (survey->rows.empty()) {
 				SKSE::log::info("{}", survey->filesFound ? "no file of the Modules folder could be used: nothing runs" :
 														   "no mod that needs Illuminated Core Framework is installed: nothing runs");
 			}
 			for (const auto& row : survey->rows) {
-				SKSE::log::info("{} {}: {}", row.title, ManifestText::Shown(row.dataVersion),
+				SKSE::log::info("{}: {}", SurveyText::Named(row),
 					row.state == SurveyText::State::kRuns ? "its part runs" : row.state == SurveyText::State::kSwitchedOff ? "switched off in Settings.ini" :
 																															 "stays off");
 			}

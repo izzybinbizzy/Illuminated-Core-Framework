@@ -1,10 +1,15 @@
-// Illuminated Core Framework: a data mod's manifest as text - what it names, and whether this core runs it
+// Illuminated Core Framework: a data mod's files as text - what it names, and whether this core runs it
 // Copyright (C) 2026 izzydoingit
 // GPL-3.0-or-later; see the LICENSE file.
 //
-// Each data mod ships SKSE\Plugins\IlluminatedCore\Modules\<module>.json. Nothing of the game in here, so the off-game tests
-// read it as it is (tests\testcore.cpp). A file is hostile input: nothing here throws, and every text that reaches a message
-// box is plain, short and one line.
+// Each data mod ships two small files. Its MMSF manifest (SKSE\Plugins\<id>settings.json, Mini's Micro-Systems Framework's
+// format) says its id, its version and the range of the Core it runs with; MMSF reads it and warns the player at the main menu
+// when the range is not met. The Core's module file (SKSE\Plugins\IlluminatedCore\Modules\<module>.json) says which part of
+// the Core it wakes and which MMSF manifest is its own. Nothing of the Core is written inside the MMSF manifest: MMSF saves a
+// manifest back from its own fields when a setting of it is changed, and drops every other field (its CompatibilityChecker.cpp,
+// UpdateManifestBooleans). The Core reads both files to decide whether a part runs - MMSF only warns, it never stops a part.
+// Nothing of the game in here, so the off-game tests read it as it is (tests\testcore.cpp). A file is hostile input: nothing
+// here throws, and every text that reaches a message box is plain, short and one line.
 
 #pragma once
 
@@ -27,9 +32,13 @@
 
 namespace ManifestText
 {
-	inline constexpr int              kFormat = 1;
+	// format 2: the module file names its MMSF manifest, which holds the versions (format 1 was never released: 881)
+	inline constexpr int              kFormat = 2;
 	inline constexpr std::string_view kCore = "Illuminated Core Framework";
+	// the Core's own id in MMSF's manifests: a mod's requirement on the Core names it
+	inline constexpr std::string_view kCoreId = "IlluminatedCoreFramework";
 	inline constexpr std::size_t      kMostNeeds = 32;
+	inline constexpr std::size_t      kMostRequirements = 64;
 
 	// up to three parts (1, 1.2, 1.2.3); a part left out is 0
 	struct Version
@@ -75,15 +84,21 @@ namespace ManifestText
 		       std::ranges::all_of(a_text, [](char a_c) { return a_c >= ' ' && a_c <= '~' && a_c != '<' && a_c != '>'; });
 	}
 
+	// ASCII letters in lower case: ids are matched in any case, as MMSF matches them and as Settings.ini reads its keys
+	[[nodiscard]] inline std::string Lower(std::string_view a_text)
+	{
+		std::string out(a_text);
+		std::ranges::transform(out, out.begin(), [](char a_c) { return a_c >= 'A' && a_c <= 'Z' ? static_cast<char>(a_c - 'A' + 'a') : a_c; });
+		return out;
+	}
+
+	// the Core's module file
 	struct Manifest
 	{
-		std::string              module;
+		std::string              module;  // the part it wakes, in lower case
 		std::string              title;
-		Version                  dataVersion{};
-		Version                  needsCore{};
-		std::optional<Version>   needsCoreMax{};
+		std::string              mmsf;  // the id of the mod's own MMSF manifest, as written
 		std::vector<std::string> needs{};
-		std::string              notice{};
 	};
 
 	// the manifest, or what is wrong with the file in one plain sentence
@@ -91,6 +106,32 @@ namespace ManifestText
 	{
 		std::optional<Manifest> manifest{};
 		std::string             problem{};
+	};
+
+	// a mod's MMSF manifest, as far as the Core reads it
+	struct Mmsf
+	{
+		std::string            id;           // as written
+		Version                version{};    // the mod's version: the data version the Core judges
+		Version                needsCore{};  // its requirement on the Core: the lowest version, 0 when it names none
+		std::optional<Version> needsCoreMax{};
+		std::string            notice{};  // the requirement's own plain line, when it has one
+		// why the Core cannot judge by it, in one plain sentence; empty when it can. A manifest MMSF loads is kept even so: a module
+		// naming it is told why it stays off, and it still counts as a copy of its id. Any other mod's is no concern of the Core's
+		std::string problem{};
+		// the file began with a byte order mark: MMSF's reader may refuse it (reflect-cpp over yyjson, read with no flag that
+		// allows one - read in MMSF's source, not run), so MMSF may never warn about it
+		bool marked{ false };
+	};
+
+	// an MMSF manifest, or why it is none; notOurs marks a *settings.json MMSF passes over (no "MMSFManifest": true, no id or no
+	// version, or no { } at all): it is never the Core's to judge, so it is never named as a fault. problem: the reason, for a
+	// line of the log at its lowest level
+	struct MmsfRead
+	{
+		std::optional<Mmsf> mmsf{};
+		std::string         problem{};
+		bool                notOurs{ false };
 	};
 
 	namespace Detail
@@ -116,49 +157,72 @@ namespace ManifestText
 		{
 			return { std::nullopt, std::move(a_what) };
 		}
+
+		// a *settings.json MMSF passes over: never the Core's to judge
+		[[nodiscard]] inline MmsfRead NotMmsf(std::string a_why)
+		{
+			return { std::nullopt, std::move(a_why), true };
+		}
+
+		inline constexpr std::string_view kMark = "\xEF\xBB\xBF";
+
+		[[nodiscard]] inline std::string_view NoMark(std::string_view a_text) noexcept
+		{
+			if (a_text.starts_with(kMark)) {
+				a_text.remove_prefix(kMark.size());
+			}
+			return a_text;
+		}
+	}
+
+	// whether MMSF takes a file of this name for a manifest (CompatibilityChecker.cpp LoadManifests, main a0912a8): its extension
+	// exactly ".json" (a path compare there, so the case counts) and the name ending in "settings.json" in any case. Read on the
+	// name as Windows holds it, so no other mod's file name is turned to text before it is known to be one
+	[[nodiscard]] constexpr bool MmsfName(std::wstring_view a_name) noexcept
+	{
+		constexpr std::wstring_view kEnding = L"settings.json";
+		if (a_name.size() < kEnding.size() || !a_name.ends_with(L".json")) {
+			return false;
+		}
+		for (std::size_t i = 0; i < kEnding.size(); ++i) {
+			auto c = a_name[a_name.size() - kEnding.size() + i];
+			if (c >= L'A' && c <= L'Z') {
+				c = static_cast<wchar_t>(c - L'A' + L'a');
+			}
+			if (c != kEnding[i]) {
+				return false;
+			}
+		}
+		return true;
 	}
 
 	[[nodiscard]] inline Read Parse(std::string_view a_text)
 	{
 		using Detail::Problem;
-		if (a_text.starts_with("\xEF\xBB\xBF")) {
-			a_text.remove_prefix(3);
-		}
-		const auto root = Detail::json::parse(a_text, nullptr, false);
+		const auto root = Detail::json::parse(Detail::NoMark(a_text), nullptr, false);
 		if (root.is_discarded() || !root.is_object()) {
 			return Problem("the file is not one { } of settings");
 		}
 		const auto format = root.find("format");
-		// 1 and 1.0 are the same format, as ObjectRows reads format=1.0
+		// 2 and 2.0 are the same format, as ObjectRows reads format=1.0
 		if (format == root.end() || !format->is_number() || format->get<double>() != static_cast<double>(kFormat)) {
 			return Problem(std::format("its \"format\" is not {}", kFormat));
 		}
-		Manifest out;
-		auto     module = Detail::Text(root, "module");
+		Manifest   out;
+		const auto module = Detail::Text(root, "module");
 		if (!module || !Plain(*module, 32)) {
 			return Problem("it names no \"module\"");
 		}
-		// a part's id in any case, as Settings.ini reads its key: "Wards" is the wards part, never an unknown module. Plain text
-		// is ASCII, so a letter at a time
-		// a mod with no title is shown under the id as its author wrote it
-		const std::string written = *module;
-		std::ranges::transform(*module, module->begin(), [](char a_c) { return a_c >= 'A' && a_c <= 'Z' ? static_cast<char>(a_c - 'A' + 'a') : a_c; });
-		out.module = std::move(*module);
+		// a part's id in any case, as Settings.ini reads its key: "Wards" is the wards part, never an unknown module. A mod with no
+		// title is shown under the id as its author wrote it
+		out.module = Lower(*module);
 		auto title = Detail::Text(root, "title");
-		out.title = title && Plain(*title, 80) ? std::move(*title) : written;
-		const auto data = Detail::VersionAt(root, "dataVersion");
-		const auto core = Detail::VersionAt(root, "needsCore");
-		if (!data || !core) {
-			return Problem("its \"dataVersion\" or \"needsCore\" is not a version such as 1.0.0");
+		out.title = title && Plain(*title, 80) ? std::move(*title) : *module;
+		auto mmsf = Detail::Text(root, "mmsf");
+		if (!mmsf || !Plain(*mmsf, 64)) {
+			return Problem("it names no \"mmsf\" manifest of its own");
 		}
-		out.dataVersion = *data;
-		out.needsCore = *core;
-		if (root.contains("needsCoreMax")) {
-			out.needsCoreMax = Detail::VersionAt(root, "needsCoreMax");
-			if (!out.needsCoreMax) {
-				return Problem("its \"needsCoreMax\" is not a version such as 1.0.0");
-			}
-		}
+		out.mmsf = std::move(*mmsf);
 		if (const auto needs = root.find("needs"); needs != root.end()) {
 			if (!needs->is_array() || needs->size() > kMostNeeds) {
 				return Problem("its \"needs\" is not a short list of names");
@@ -170,10 +234,77 @@ namespace ManifestText
 				out.needs.push_back(need.get<std::string>());
 			}
 		}
-		if (auto notice = Detail::Text(root, "notice"); notice && Plain(*notice, 200)) {
-			out.notice = std::move(*notice);
-		}
 		return { std::move(out), {} };
+	}
+
+	// an MMSF manifest (Minizbot2012/MMSF, include/CompatibilityManifest.h): only an object with "MMSFManifest": true, a
+	// non-empty "id" and a non-empty "version" is one, as MMSF loads it (LoadManifests passes over one with an empty id or
+	// version); a field MMSF does not know is passed over. The Core reads the id, the version and the requirement naming the
+	// Core (any case); every other requirement is MMSF's own business. MMSF reads a version of any number of parts; the Core
+	// reads three at most (ParseVersion), which every manifest of ours keeps to. A manifest the Core cannot judge by keeps its
+	// id with the reason in problem: it matters only to a module naming that id
+	[[nodiscard]] inline MmsfRead ParseMmsf(std::string_view a_text)
+	{
+		const bool marked = a_text.starts_with(Detail::kMark);
+		const auto root = Detail::json::parse(Detail::NoMark(a_text), nullptr, false);
+		if (root.is_discarded() || !root.is_object()) {
+			return Detail::NotMmsf("the file is not one { } of settings");
+		}
+		const auto flag = root.find("MMSFManifest");
+		if (flag == root.end() || !flag->is_boolean() || !flag->get<bool>()) {
+			return Detail::NotMmsf("it is no MMSF manifest");
+		}
+		auto       id = Detail::Text(root, "id");
+		const auto version = Detail::Text(root, "version");
+		if (!id || id->empty() || !version || version->empty()) {
+			return Detail::NotMmsf("it names no \"id\" or no \"version\", so MMSF passes it over too");
+		}
+		Mmsf out;
+		out.id = std::move(*id);
+		out.marked = marked;
+		const auto refused = [&](std::string a_why) {
+			out.problem = a_why;
+			return MmsfRead{ std::move(out), std::move(a_why), false };
+		};
+		const auto read = ParseVersion(*version);
+		if (!read) {
+			return refused("its \"version\" is not a version such as 1.0.0 (three numbers at most)");
+		}
+		out.version = *read;
+		if (const auto list = root.find("compatibility"); list != root.end()) {
+			if (!list->is_array() || list->size() > kMostRequirements) {
+				return refused("its \"compatibility\" is not a short list");
+			}
+			bool seen = false;
+			for (const auto& need : *list) {
+				if (!need.is_object()) {
+					return refused("its \"compatibility\" holds an entry that is not one { }");
+				}
+				const auto needId = Detail::Text(need, "id");
+				if (!needId || Lower(*needId) != Lower(kCoreId)) {
+					continue;
+				}
+				if (seen) {
+					return refused(std::format("it names {} twice in its \"compatibility\"", kCoreId));
+				}
+				seen = true;
+				const auto lowest = Detail::VersionAt(need, "minimumVersion");
+				if (!lowest) {
+					return refused(std::format("its \"minimumVersion\" for {} is not a version such as 1.0.0", kCoreId));
+				}
+				out.needsCore = *lowest;
+				if (need.contains("maximumVersion")) {
+					out.needsCoreMax = Detail::VersionAt(need, "maximumVersion");
+					if (!out.needsCoreMax) {
+						return refused(std::format("its \"maximumVersion\" for {} is not a version such as 1.0.0", kCoreId));
+					}
+				}
+				if (auto notice = Detail::Text(need, "notification"); notice && Plain(*notice, 200)) {
+					out.notice = std::move(*notice);
+				}
+			}
+		}
+		return { std::move(out), {}, false };
 	}
 
 	// what this core knows of a module: its id and the lowest data version it runs
@@ -189,16 +320,81 @@ namespace ManifestText
 	{
 		kRuns,
 		kUnknownModule,
+		kNoMmsf,
+		kMmsfTwice,
+		kMmsfUnusable,
 		kDataTooOld,
 		kCoreTooOld,
 		kCoreTooNew,
 		kNeedsMissing
 	};
 
+	// MMSF itself warns the player at the main menu about these (EvaluateCompatibility, main a0912a8: an id declared twice, a
+	// requirement's range not met): the Core lists them on Problems found and in its log, and adds no line of its own to a box
+	// when MMSF read the same files (MmsfSays, the plan's M2)
+	[[nodiscard]] constexpr bool MmsfWarns(Verdict a_verdict) noexcept
+	{
+		return a_verdict == Verdict::kMmsfTwice || a_verdict == Verdict::kCoreTooOld || a_verdict == Verdict::kCoreTooNew;
+	}
+
 	[[nodiscard]] inline const Known* Find(std::span<const Known> a_known, std::string_view a_module) noexcept
 	{
 		const auto it = std::ranges::find(a_known, a_module, &Known::id);
 		return it == a_known.end() ? nullptr : &*it;
+	}
+
+	// the MMSF manifests holding this id (any case, as MMSF keys them): the first, and how many
+	struct Found
+	{
+		const Mmsf* first{ nullptr };
+		std::size_t count{ 0 };
+	};
+
+	[[nodiscard]] inline Found FindMmsf(std::span<const Mmsf> a_all, std::string_view a_id)
+	{
+		Found      out;
+		const auto id = Lower(a_id);
+		for (const auto& one : a_all) {
+			if (Lower(one.id) == id) {
+				if (!out.first) {
+					out.first = &one;
+				}
+				++out.count;
+			}
+		}
+		return out;
+	}
+
+	// the module's own MMSF manifest when exactly one holds its id and the Core can judge by it, else nullptr
+	[[nodiscard]] inline const Mmsf* OwnMmsf(const Manifest& a_manifest, std::span<const Mmsf> a_all)
+	{
+		const auto found = FindMmsf(a_all, a_manifest.mmsf);
+		return found.count == 1 && found.first->problem.empty() ? found.first : nullptr;
+	}
+
+	// the Core's own MMSF manifest as MMSF reads it: there once, read whole with no byte order mark, at this Core's version - only
+	// then does MMSF measure each mod's range against the Core that runs
+	[[nodiscard]] inline bool CoreSeen(std::span<const Mmsf> a_all, const Version& a_core)
+	{
+		const auto found = FindMmsf(a_all, kCoreId);
+		return found.count == 1 && !found.first->marked && found.first->problem.empty() && found.first->version == a_core;
+	}
+
+	// whether MMSF's own box already says a verdict's line (MMSF loaded): a verdict MMSF warns about (MmsfWarns), every copy of
+	// the mod's manifest one MMSF reads as the Core read it, and for a range the Core's own manifest seen (CoreSeen). Anything in
+	// doubt goes in the Core's box too: the same thing said twice costs less than a part off with no box at all
+	[[nodiscard]] inline bool MmsfSays(const Manifest& a_manifest, std::span<const Mmsf> a_all, Verdict a_verdict, const Version& a_core)
+	{
+		if (!MmsfWarns(a_verdict)) {
+			return false;
+		}
+		const auto id = Lower(a_manifest.mmsf);
+		for (const auto& one : a_all) {
+			if (Lower(one.id) == id && (one.marked || !one.problem.empty())) {
+				return false;
+			}
+		}
+		return a_verdict == Verdict::kMmsfTwice || CoreSeen(a_all, a_core);
 	}
 
 	// the first need this core does not have, or nothing
@@ -212,33 +408,62 @@ namespace ManifestText
 		return std::nullopt;
 	}
 
-	[[nodiscard]] inline Verdict Judge(const Manifest& a_manifest, std::span<const Known> a_known, const Version& a_core,
-		std::span<const std::string_view> a_features) noexcept
+	// a_mmsf: every MMSF manifest read this start (ParseMmsf)
+	[[nodiscard]] inline Verdict Judge(const Manifest& a_manifest, std::span<const Mmsf> a_mmsf, std::span<const Known> a_known, const Version& a_core,
+		std::span<const std::string_view> a_features)
 	{
 		const auto* known = Find(a_known, a_manifest.module);
 		if (!known) {
 			return Verdict::kUnknownModule;
 		}
-		if (a_manifest.dataVersion < known->lowestData) {
+		const auto found = FindMmsf(a_mmsf, a_manifest.mmsf);
+		if (found.count == 0) {
+			return Verdict::kNoMmsf;
+		}
+		if (found.count > 1) {
+			return Verdict::kMmsfTwice;
+		}
+		const auto& own = *found.first;
+		if (!own.problem.empty()) {
+			return Verdict::kMmsfUnusable;
+		}
+		if (own.version < known->lowestData) {
 			return Verdict::kDataTooOld;
 		}
-		if (a_manifest.needsCore > a_core) {
+		if (own.needsCore > a_core) {
 			return Verdict::kCoreTooOld;
 		}
-		if (a_manifest.needsCoreMax && a_core > *a_manifest.needsCoreMax) {
+		if (own.needsCoreMax && a_core > *own.needsCoreMax) {
 			return Verdict::kCoreTooNew;
 		}
 		return Missing(a_manifest, a_features) ? Verdict::kNeedsMissing : Verdict::kRuns;
 	}
 
 	// the line the box, the menu and the log show for a module that stays off; empty for one that runs
-	[[nodiscard]] inline std::string Line(const Manifest& a_manifest, Verdict a_verdict, std::span<const Known> a_known, const Version& a_core,
-		std::span<const std::string_view> a_features)
+	[[nodiscard]] inline std::string Line(const Manifest& a_manifest, std::span<const Mmsf> a_all, Verdict a_verdict, std::span<const Known> a_known,
+		const Version& a_core, std::span<const std::string_view> a_features)
 	{
-		const auto name = std::format("{} {}", a_manifest.title, Shown(a_manifest.dataVersion));
+		const auto* own = OwnMmsf(a_manifest, a_all);
+		const auto  name = own ? std::format("{} {}", a_manifest.title, Shown(own->version)) : a_manifest.title;
 		switch (a_verdict) {
 		case Verdict::kUnknownModule:
 			return std::format("{} names a part (\"{}\") this {} does not have. It stays off.", name, a_manifest.module, kCore);
+		case Verdict::kNoMmsf:
+			return std::format(
+				"{} is missing its MMSF settings file (the one with the id \"{}\"), or that file could not be read. It stays off "
+				"until the mod is installed again.",
+				name, a_manifest.mmsf);
+		case Verdict::kMmsfTwice:
+			return std::format("Two MMSF settings files name \"{}\": an old and a new copy of {}. It stays off until one is removed.",
+				a_manifest.mmsf, name);
+		case Verdict::kMmsfUnusable:
+			{
+				const auto found = FindMmsf(a_all, a_manifest.mmsf);
+				return std::format(
+					"{}'s MMSF settings file (the one with the id \"{}\") cannot be used: {}. It stays off until the mod is "
+					"installed again.",
+					name, a_manifest.mmsf, found.first ? found.first->problem : std::string("it could not be read"));
+			}
 		case Verdict::kDataTooOld:
 			{
 				const auto* known = Find(a_known, a_manifest.module);
@@ -246,14 +471,14 @@ namespace ManifestText
 					Shown(known ? known->lowestData : Version{}));
 			}
 		case Verdict::kCoreTooOld:
-			if (!a_manifest.notice.empty()) {
-				return a_manifest.notice;
+			if (own && !own->notice.empty()) {
+				return own->notice;
 			}
-			return std::format("{} needs {} {} or newer; this is {}. It stays off until {} is updated.", name, kCore, Shown(a_manifest.needsCore),
-				Shown(a_core), kCore);
+			return std::format("{} needs {} {} or newer; this is {}. It stays off until {} is updated.", name, kCore,
+				Shown(own ? own->needsCore : Version{}), Shown(a_core), kCore);
 		case Verdict::kCoreTooNew:
 			return std::format("{} was made for {} up to {}; this is {}. It stays off until it is updated.", name, kCore,
-				Shown(a_manifest.needsCoreMax.value_or(Version{})), Shown(a_core));
+				Shown(own ? own->needsCoreMax.value_or(Version{}) : Version{}), Shown(a_core));
 		case Verdict::kNeedsMissing:
 			return std::format("{} needs \"{}\", which this {} does not have. It stays off.", name, Missing(a_manifest, a_features).value_or("?"), kCore);
 		case Verdict::kRuns:
@@ -262,7 +487,7 @@ namespace ManifestText
 		}
 	}
 
-	// the module ids named by more than one manifest: an old and a new copy of one mod both installed keep that module off
+	// the module ids named by more than one module file: an old and a new copy of one mod both installed keep that module off
 	[[nodiscard]] inline std::vector<std::string> Duplicates(std::span<const Manifest> a_manifests)
 	{
 		std::vector<std::string> out;

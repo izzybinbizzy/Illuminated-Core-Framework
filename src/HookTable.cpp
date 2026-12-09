@@ -82,7 +82,16 @@ namespace Core::Hooks
 		return gWritten.load(std::memory_order_relaxed);
 	}
 
-	// data load: no row yet. A slot of this moment is written here and named in ForEachSlot with "data load"
+	void NotWritten(const char* a_slot, const char* a_where, const char* a_why) noexcept
+	{
+		try {
+			SKSE::log::warn("hook: {} not written on {}: {}; the parts on it go without it", a_slot, a_where, a_why);
+		} catch (...) {
+		}
+	}
+
+	// data load: no row yet. A slot of this moment is written here (a call site through WriteCall) and named in ForEachSlot
+	// with "data load"
 	void WriteAtDataLoad()
 	{
 		SealMoment("data load");

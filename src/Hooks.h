@@ -13,6 +13,8 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <optional>
+#include <utility>
 #include <vector>
 
 namespace Core::Hooks
@@ -38,6 +40,8 @@ namespace Core::Hooks
 	// a handler let an exception out (one log line per handler), and a place was written (logged, counted for DevBench)
 	void Fault(const char* a_part, const char* a_slot) noexcept;
 	void Wrote(const char* a_slot, const char* a_where) noexcept;
+	// a call-site row some awake part asked for stood down: the slot, the place and why (logged)
+	void NotWritten(const char* a_slot, const char* a_where, const char* a_why) noexcept;
 	// a handler added after its slot's moment: refused, and one log line names the part and the slot
 	void Late(const char* a_part, const char* a_slot) noexcept;
 	// the rows of the post-load moment, each written only when its slot has a handler. Called at SKSE's post-post-load, once
@@ -47,9 +51,10 @@ namespace Core::Hooks
 	// game's records): each slot of it sealed there, written only when it has a handler. Main thread, after the parts' data-load work
 	void WriteAtDataLoad();
 
-	// every call-site row of the table (SKSE write_call<5>, 14 bytes of trampoline each), counted whether or not its part wakes:
-	// the trampoline is asked for at Init, before the survey. A call-site row added to HookTable.cpp adds one here, and a part
-	// that carries FloorLightFix adds FloorLightFix::kTrampolineBytes
+	// every call-site row of the table (WriteCall, 14 bytes of trampoline each), counted whether or not its part wakes: the
+	// trampoline is asked for at Init, before the survey. A call-site row added to HookTable.cpp adds one here (`trampoline
+	// check.py core` counts the WriteCall rows and stops the build on a difference), and a part that carries FloorLightFix adds
+	// FloorLightFix::kTrampolineBytes
 	inline constexpr std::size_t kCallSiteRows = 0;
 	inline constexpr std::size_t kTrampolineBytes = kCallSiteRows * 14;
 	// how many places hold a thunk of the core; any thread. 0 while no part asked for a slot
@@ -99,6 +104,37 @@ namespace Core::Hooks
 		table.write_vfunc(a_index, Mine::Call);
 		Slot->MarkWritten();
 		Wrote(Slot->Name(), a_class);
+		return true;
+	}
+
+	// a slot's thunk over one call site (5 bytes, through SKSE's trampoline). a_site is the function and the offset of the call on
+	// this game build, empty on a build whose site was not read: an id finds the function on any build, never the offset inside
+	// it, so the row's own version table is read before any id is looked up (a missing id never stops the game). False, with
+	// nothing written, when no awake part asked for the slot, the place is written already, the build was not read or the site
+	// holds no call. The slot is sealed either way. Main thread, at the slot's install moment
+	template <auto* Slot, std::size_t Place>
+	bool WriteCall(std::optional<std::pair<REL::ID, std::size_t>> a_site, const char* a_where)
+	{
+		using Mine = Thunk<Slot, Place>;
+		if (!Slot->Sealed()) {
+			Slot->Seal(Fault, Late);
+		}
+		if (!Slot->Wanted() || Mine::original) {
+			return false;
+		}
+		if (!a_site) {
+			NotWritten(Slot->Name(), a_where, "this game build's call site was not read");
+			return false;
+		}
+		const REL::Relocation<std::uintptr_t> at{ a_site->first, static_cast<std::ptrdiff_t>(a_site->second) };
+		if (*reinterpret_cast<const std::uint8_t*>(at.address()) != 0xE8) {
+			NotWritten(Slot->Name(), a_where, "the call is not where it was read");
+			return false;
+		}
+		// trampoline sites: per WriteCall row
+		Mine::original = reinterpret_cast<typename Mine::Original>(SKSE::GetTrampoline().write_call<5>(at.address(), Mine::Call));
+		Slot->MarkWritten();
+		Wrote(Slot->Name(), a_where);
 		return true;
 	}
 }

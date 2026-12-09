@@ -17,6 +17,8 @@ namespace Core::Api
 {
 	// SKSEPluginLoad, on the game's main thread: the thread every call is checked against, and the table opened for post-load
 	void Open();
+	// SKSEPluginLoad on a game this build is not for: the core stays idle, and every call is refused saying so
+	void Idle();
 	// whether any mod named itself: a moment the core would otherwise skip with no part awake is still told to it
 	[[nodiscard]] bool Wanted();
 	// post-post-load: a hook-time call (Register, OnMoment, OnLightMade) is too late from here on
