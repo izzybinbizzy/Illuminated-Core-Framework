@@ -83,6 +83,8 @@ namespace Core
 			// the [Mods] switches: as the file had them at this start (what runs now), and as the next start will have them
 			SwitchesText::Users usersAtStart;
 			SwitchesText::Users users;
+			// the [Modules] lines naming a part this core does not have, as the file had them: written back by every save
+			std::vector<std::pair<std::string, bool>> otherParts;
 			// the file read at plugin load, until the survey takes it; none when that read failed
 			std::optional<Image> atLoad;
 			// the one box's text, kept from the survey until the game can show it
@@ -134,6 +136,26 @@ namespace Core
 			return text;
 		}
 
+		// a name with the extension .json, in any case (".json" alone is a name with no extension, as std::filesystem reads it),
+		// read on the name as Windows holds it (no text made of it)
+		[[nodiscard]] bool JsonName(std::wstring_view a_name) noexcept
+		{
+			constexpr std::wstring_view kEnding = L".json";
+			if (a_name.size() <= kEnding.size()) {
+				return false;
+			}
+			for (std::size_t i = 0; i < kEnding.size(); ++i) {
+				auto c = a_name[a_name.size() - kEnding.size() + i];
+				if (c >= L'A' && c <= L'Z') {
+					c = static_cast<wchar_t>(c - L'A' + L'a');
+				}
+				if (c != kEnding[i]) {
+					return false;
+				}
+			}
+			return true;
+		}
+
 		// every *.json of the Modules folder (the ending in any case), by name so two starts read them in one order; a_leftOut
 		// counts the ones past the most a start reads; a_unread is set when the folder is there but its listing stopped on an error
 		[[nodiscard]] std::vector<SurveyText::File> ReadManifests(std::size_t& a_leftOut, bool& a_unread)
@@ -152,7 +174,9 @@ namespace Core
 			}
 			for (const std::filesystem::directory_iterator end; !ec && it != end; it.increment(ec)) {
 				const auto& path = it->path();
-				if (!SwitchesText::Same(Bytes(path.extension()), ".json")) {
+				// the ending judged on the name as Windows holds it: a name that cannot be turned to text (a lone UTF-16 half) would
+				// throw out of the whole survey there, and one such file would keep every part off
+				if (!JsonName(path.filename().native())) {
 					continue;
 				}
 				// its own error: one entry that cannot be looked at must not end the read of the folder
@@ -165,8 +189,16 @@ namespace Core
 					++a_leftOut;
 					continue;
 				}
+				// a name that cannot be turned to text goes on unnamed and unread: the survey names it "A file in the Modules folder"
+				std::string name;
+				try {
+					name = Bytes(path.filename());
+				} catch (...) {
+					out.push_back({ {}, std::nullopt });
+					continue;
+				}
 				// an entry that could not be looked at goes on as a file that could not be read, so it is named
-				out.push_back({ Bytes(path.filename()), entry ? std::nullopt : FileText(path) });
+				out.push_back({ std::move(name), entry ? std::nullopt : FileText(path) });
 			}
 			// the listing ended on an error and not at its end: what it did reach is still judged, and the survey says so
 			a_unread = static_cast<bool>(ec);
@@ -242,7 +274,8 @@ namespace Core
 				a_unread = true;
 			}
 			if (a_leftOut > 0) {
-				SKSE::log::warn("MMSF: {} holds more than {} MMSF manifests: {} are not read", kPlugins, kMostMmsfFiles, a_leftOut);
+				SKSE::log::warn("MMSF: {} holds more than {} files MMSF takes for manifests (*settings.json): {} are not read", kPlugins,
+					kMostMmsfFiles, a_leftOut);
 			}
 			return out;
 		}
@@ -280,6 +313,8 @@ namespace Core
 		// a_change is the change the text is taken at, set before anything can fail, so the caller can end a stopped save with it
 		void WriteSwitches(std::uint64_t& a_change)
 		{
+			// the file is written as text, so each line's end goes to the disk as two bytes (CR LF): its size is counted that way
+			const auto onDisk = [](const std::string& a_text) { return a_text.size() + static_cast<std::size_t>(std::ranges::count(a_text, '\n')); };
 			std::string text;
 			{
 				auto&            state = Get();
@@ -291,11 +326,19 @@ namespace Core
 					state.save = SaveState::kRefused;
 					return;
 				}
-				text = SwitchesText::Text(state.switches, state.users.switches);
+				text = SwitchesText::Text(state.switches, state.users.switches, state.otherParts);
+				// the kept lines of parts this core does not have are the player's at most: they never cost a save of this core's own
+				// switches. A file that would pass the size the next start reads goes without them, said once in the log
+				if (onDisk(text) > kMostBytes && !state.otherParts.empty()) {
+					SKSE::log::warn("switches: {} lines of parts this core does not have are left out of {}, or it would pass the {} KB the next "
+									"start reads",
+						state.otherParts.size(), kSwitches, kMostBytes / 1024);
+					state.otherParts.clear();
+					text = SwitchesText::Text(state.switches, state.users.switches);
+				}
 			}
-			// the reader at the next start takes no file past kMostBytes: one written larger would lose every switch in it there. The
-			// file is written as text, so each line's end goes to the disk as two bytes (CR LF): its size is counted that way
-			const auto bytes = text.size() + static_cast<std::size_t>(std::ranges::count(text, '\n'));
+			// the reader at the next start takes no file past kMostBytes: one written larger would lose every switch in it there
+			const auto bytes = onDisk(text);
 			if (bytes > kMostBytes) {
 				SKSE::log::warn("switches: {} would be {} KB, past the {} KB the next start reads - the file is left as it was", kSwitches,
 					bytes / 1024, kMostBytes / 1024);
@@ -406,10 +449,23 @@ namespace Core
 		image.text = FileText(kSwitches);
 		// a file that cannot even be looked at counts as there: an error of exists() must never let a move in the menu write over it
 		image.there = image.text || std::filesystem::exists(kSwitches, ec) || ec;
-		SwitchesText::Users users;
+		SwitchesText::Users                       users;
+		std::vector<std::pair<std::string, bool>> otherParts;
 		// a UTF-16 file reads as every mod on, the way the survey takes it as a file that could not be read
 		if (image.text && !SwitchesText::Wide(*image.text)) {
 			users = SwitchesText::ParseUsers(*image.text);
+			// the lines of parts this core does not have, kept so a save never drops a switch the player set for one
+			std::vector<std::string_view> ids;
+			for (const auto& part : kParts) {
+				ids.push_back(part.id);
+			}
+			otherParts = SwitchesText::Parse(*image.text, ids).others;
+			// a part's line, not a store of them: no more are carried than a Modules folder holds mods (kMostFiles)
+			if (otherParts.size() > kMostFiles) {
+				SKSE::log::warn("switches: {} holds {} lines of parts this core does not have; the first {} are kept", kSwitches, otherParts.size(),
+					kMostFiles);
+				otherParts.resize(kMostFiles);
+			}
 		}
 		for (const auto& problem : users.problems) {
 			SKSE::log::warn("Settings.ini [Mods] {}", problem);
@@ -420,6 +476,7 @@ namespace Core
 		std::scoped_lock l{ state.lock };
 		state.usersAtStart = users;
 		state.users = std::move(users);
+		state.otherParts = std::move(otherParts);
 		state.atLoad = std::move(image);
 		// saving goes on last: a copy above that throws (low memory) leaves it off, with [Mods] and the file's bytes never kept
 		if (writable) {

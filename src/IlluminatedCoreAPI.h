@@ -24,7 +24,8 @@
 //   3. Call Register() once with the plugin's own name, and keep the handle it gives.
 //
 // The rules every call keeps:
-//   - Main thread only. A call from any other thread is refused with kWrongThread and one line in the core's log.
+//   - Main thread only. A call from any other thread is refused with kWrongThread and one line in the core's log. The three
+//     reads under "what is there" (CoreVersion, LightingFound, IsPartAwake) change nothing and answer on any thread.
 //   - Plain C across the line: every string handed in is copied before the call returns; every string handed out belongs to
 //     the core and lives for the whole game session. Nothing is freed on the other side from where it was made.
 //   - No exception crosses the line in either direction. Every function is noexcept; a callback of the plugin that throws is

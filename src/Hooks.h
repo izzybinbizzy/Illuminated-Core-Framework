@@ -110,8 +110,9 @@ namespace Core::Hooks
 	// a slot's thunk over one call site (5 bytes, through SKSE's trampoline). a_site is the function and the offset of the call on
 	// this game build, empty on a build whose site was not read: an id finds the function on any build, never the offset inside
 	// it, so the row's own version table is read before any id is looked up (a missing id never stops the game). False, with
-	// nothing written, when no awake part asked for the slot, the place is written already, the build was not read or the site
-	// holds no call. The slot is sealed either way. Main thread, at the slot's install moment
+	// nothing written, when no awake part asked for the slot, the place is written already, the build was not read, the
+	// trampoline has no room left for it (VR asks for none) or the site holds no call. The slot is sealed either way. Main thread,
+	// at the slot's install moment
 	template <auto* Slot, std::size_t Place>
 	bool WriteCall(std::optional<std::pair<REL::ID, std::size_t>> a_site, const char* a_where)
 	{
@@ -124,6 +125,16 @@ namespace Core::Hooks
 		}
 		if (!a_site) {
 			NotWritten(Slot->Name(), a_where, "this game build's call site was not read");
+			return false;
+		}
+		// the room asked for at Init (kTrampolineBytes; none on VR, main.cpp) is the whole budget: a row past it, or a VR site some
+		// later row hands in, stands down here with a log line - a write with no room would stop the game at its first call
+		if (REL::Module::IsVR()) {
+			NotWritten(Slot->Name(), a_where, "no call site of the table was read on Skyrim VR, so no trampoline is asked for there");
+			return false;
+		}
+		if (SKSE::GetTrampoline().free_size() < 14) {
+			NotWritten(Slot->Name(), a_where, "the trampoline room asked for at the start is used up (kCallSiteRows counts one row less)");
 			return false;
 		}
 		const REL::Relocation<std::uintptr_t> at{ a_site->first, static_cast<std::ptrdiff_t>(a_site->second) };

@@ -224,6 +224,7 @@ namespace
 				 R"({"MMSFManifest":true,"id":"A","version":"1","compatibility":{}})", R"({"MMSFManifest":true,"id":"A","version":"1","compatibility":[7]})",
 				 R"({"MMSFManifest":true,"id":"A","version":"1","compatibility":[{"id":"IlluminatedCoreFramework"}]})",
 				 R"({"MMSFManifest":true,"id":"A","version":"1","compatibility":[{"id":"IlluminatedCoreFramework","minimumVersion":"1","maximumVersion":"x"}]})",
+				 R"({"MMSFManifest":true,"id":"A","version":"1","compatibility":[{"id":"IlluminatedCoreFramework","minimumVersion":"2.0","maximumVersion":"1.9.9"}]})",
 				 R"({"MMSFManifest":true,"id":"A","version":"1","compatibility":[{"id":"IlluminatedCoreFramework","minimumVersion":"1"},)"
 				 R"({"id":"ILLUMINATEDCOREFRAMEWORK","minimumVersion":"1"}]})" }) {
 			const auto read = ParseMmsf(bad);
@@ -264,6 +265,9 @@ namespace
 		if (nullMax.mmsf) {
 			CHECK(nullMax.mmsf->needsCore == Version{ { 1, 2, 0 } } && !nullMax.mmsf->needsCoreMax.has_value());
 		}
+		// a range of one version is a range (MMSF reads both ends as inclusive)
+		const auto oneVersion = ParseMmsf(MmsfText("A", "1.0", "1.2.0", "1.2"));
+		CHECK(oneVersion.mmsf.has_value() && oneVersion.problem.empty() && oneVersion.mmsf->needsCoreMax == Version{ { 1, 2, 0 } });
 		const auto longId = ParseMmsf(R"({"MMSFManifest":true,"id":"<an id of another mod, longer than any of ours and not plain at all - still MMSF's>","version":"1"})");
 		CHECK(longId.mmsf.has_value() && longId.problem.empty());
 		// an id is matched in any case, as MMSF keys it, and an id held twice is counted
@@ -368,7 +372,7 @@ namespace
 		const std::string unusable = R"({"MMSFManifest":true,"id":"IlluminatedSpellLightingNG","version":"4.0","compatibility":[7]})";
 		CHECK(line(lit, { unusable }) ==
 			  "Illuminated's MMSF settings file (the one with the id \"IlluminatedSpellLightingNG\") cannot be used: its \"compatibility\" holds an "
-			  "entry that is not one { }. It stays off until the mod is installed again.");
+			  "entry that is not one { }. It stays off until the mod is updated or installed again.");
 		// no line carries a personal word
 		for (const auto& text : { line(lit, { own("3") }), line(ModuleText("x", "X"), { MmsfText("X", "1") }), line(lit, { own("4", "2") }), line(lit, {}),
 				 line(lit, { own("4"), own("4") }), line(lit, { unusable }) }) {
@@ -394,10 +398,12 @@ namespace
 		CHECK(IsOn(Parse("", kModules), "wards") && Parse("", kModules).problems.empty());
 		// each line that cannot be used is named with its number, and the rest is still read
 		const auto bad = Parse("[Modules]\nwards\narcane = on\ncreatures = perhaps\nwards = off\nwards = on\n", kModules);
-		CHECK(bad.problems.size() == 4 && bad.switches.size() == 1 && !IsOn(bad, "wards") && IsOn(bad, "creatures"));
-		CHECK(ItemAt(bad.problems, 0) == "line 2: no = on this line" && ItemAt(bad.problems, 1) == "line 3: no part of this name");
-		CHECK(ItemAt(bad.problems, 2) == "line 4: creatures is neither on nor off; it stays on");
-		CHECK(ItemAt(bad.problems, 3) == "line 6: wards is written twice; the first stays");
+		CHECK(bad.problems.size() == 3 && bad.switches.size() == 1 && !IsOn(bad, "wards") && IsOn(bad, "creatures"));
+		CHECK(ItemAt(bad.problems, 0) == "line 2: no = on this line" && ItemAt(bad.problems, 1) == "line 4: creatures is neither on nor off; it stays on");
+		CHECK(ItemAt(bad.problems, 2) == "line 6: wards is written twice; the first stays");
+		// a well-formed line for a part this core does not have is a note, never a problem: it is kept (below), so a problem would
+		// put the box up at every start with nothing in the menu to clear it
+		CHECK(bad.notes == std::vector<std::string>{ "line 3: no part of this name in this version; its switch is kept for a version that has it" });
 		// what is written reads back the same
 		constexpr std::array<std::pair<std::string_view, bool>, 3> kSaved{ { { "illuminated", true }, { "wards", false }, { "creatures", true } } };
 		const auto                                                 text = Text(kSaved);
@@ -418,6 +424,19 @@ namespace
 		CHECK(backUsers.problems.empty() && backUsers.switches.size() == 2 && !IsOn(backUsers, "Glow Plus") && IsOn(backUsers, "Other Mod"));
 		CHECK(Parse(both, kModules).problems.empty() && !IsOn(Parse(both, kModules), "wards") && text.find("[Mods]") == std::string::npos);
 		CHECK(ParseUsers("").switches.empty() && ParseUsers(text).switches.empty() && both.find("you") == std::string::npos);
+		// a part this core does not have (a newer or older core's, one typed ahead of its mod): named in a note, and its switch kept
+		// as written, once, so a save writes it back - a later core that has the part finds the player's switch. A second line for
+		// it, or one that is no on / off, is a problem and is not kept (a save then drops it, so it never names itself for good)
+		const auto ahead = Parse("[Modules]\nwards = off\nLanterns = off\nlanterns = on\nghost = maybe\n = on\n", kModules);
+		CHECK(ahead.problems.size() == 3 && ahead.notes.size() == 1 && ahead.others.size() == 1 &&
+			  ItemAt(ahead.others, 0) == std::pair<std::string, bool>{ "Lanterns", false });
+		CHECK(bad.others.size() == 1 && ItemAt(bad.others, 0) == std::pair<std::string, bool>{ "arcane", true } && read.others.empty() && read.notes.empty());
+		const auto kept = Text(kSaved, kUsers, ahead.others);
+		const auto keptBack = Parse(kept, kModules);
+		CHECK(keptBack.switches.size() == 3 && !IsOn(keptBack, "wards") && keptBack.others == ahead.others && keptBack.problems.empty() &&
+			  keptBack.notes.size() == 1);
+		constexpr std::array<std::string_view, 4> kLater{ "illuminated", "wards", "creatures", "lanterns" };
+		CHECK(!IsOn(Parse(kept, kLater), "lanterns") && Parse(kept, kLater).others.empty() && ParseUsers(kept).switches.size() == 2);
 	}
 
 	void Surveys()
@@ -455,8 +474,9 @@ namespace
 		// nothing installed: no row, no line, no box, every part's switch on
 		const auto none = look({}, versions);
 		CHECK(none.rows.empty() && none.problems.empty() && BoxText(none, Menu::kLoaded).empty() && Awake(none, kParts).empty());
-		// SKSE Menu Framework is required (his 1175): with nothing else to say, its line alone, and no page pointed at
-		CHECK(BoxText(none, Menu::kMissing) == std::format("Illuminated Core Framework\n\n- {}", kNoMenu));
+		// SKSE Menu Framework is required (his 1175), but a missing requirement is never a box (his rule of 2026-12-02): with nothing
+		// else to say there is no box at all, and the log names it (Kernel.cpp Look)
+		CHECK(BoxText(none, Menu::kMissing).empty());
 		CHECK(none.switches.size() == 4 && std::ranges::all_of(none.switches, [](const auto& a_s) { return a_s.second; }));
 
 		// two mods, whatever order the folder gives them: the parts' order, both run, each shown with its MMSF version
@@ -475,6 +495,10 @@ namespace
 		CHECK(state(off, "wards") == State::kSwitchedOff && state(off, "illuminated") == State::kRuns && off.problems.empty());
 		CHECK(Awake(off, kParts) == std::vector<std::string_view>{ "illuminated" });
 		CHECK(ItemAt(off.switches, 2) == std::pair<std::string_view, bool>{ "wards", false } && ItemAt(off.switches, 0).second);
+		// a switch kept for a part this core does not have: on the page and in the log, never in the box (a save writes it back)
+		const auto keptLine = look(two, versions, "[Modules]\nlanterns = off\n");
+		CHECK(keptLine.problems.size() == 1 && keptLine.boxLines.empty() && BoxText(keptLine, Menu::kLoaded).empty() &&
+			  ItemAt(keptLine.problems, 0).starts_with("Settings.ini, line 2: no part of this name in this version"));
 
 		// the two lighting mods together: neither runs, one line names both, the other parts run
 		const std::vector<File> lit{ { "relight.json", manifest("relight", "RELight - Spell Lighting NG") },
@@ -529,24 +553,26 @@ namespace
 		CHECK(state(missing, "illuminated") == State::kStaysOff && state(missing, "wards") == State::kRuns && missing.problems.size() == 1);
 		CHECK(missing.boxLines == missing.problems && !row(missing, "illuminated").dataVersion.has_value());
 		CHECK(Named(row(missing, "illuminated")) == "Illuminated - Spell Lighting NG");
-		// the core's own MMSF manifest missing: MMSF cannot check the mods that need the core, so the box says it once; the parts
-		// the core judged in order still run
+		// the core's own MMSF manifest missing: MMSF cannot check the mods that need the core, so the page and the log say it once -
+		// never the box, a required file of the core's own (his rule of 2026-12-02); the parts the core judged in order still run
 		const auto noCoreFile = look(two, MmsfList({ mmsf("illuminated", "4.0"), mmsf("wards", "5.0") }));
-		CHECK(noCoreFile.problems.size() == 1 && noCoreFile.boxLines == noCoreFile.problems && state(noCoreFile, "illuminated") == State::kRuns &&
+		CHECK(noCoreFile.problems.size() == 1 && noCoreFile.boxLines.empty() && BoxText(noCoreFile, Menu::kLoaded).empty() &&
+			  state(noCoreFile, "illuminated") == State::kRuns &&
 			  ItemAt(noCoreFile.problems, 0) ==
 				  "Illuminated Core Framework's own MMSF settings file (IlluminatedCoreFrameworksettings.json) is missing, so MMSF cannot check "
 				  "the mods that need it. Install Illuminated Core Framework again.");
 		// held from another version (or twice, or with a byte order mark): MMSF measures against the wrong core, so its range lines
-		// are no longer its to say - every line in the box
+		// are no longer its to say - the range line in the box, the core's own file named on the page and in the log only
 		const auto staleCore = look(two, MmsfList({ MmsfText("illuminated-mod", "4.0", "1.3"), mmsf("wards", "5.0"), coreAt("1.1") }));
-		CHECK(staleCore.problems.size() == 2 && staleCore.boxLines == staleCore.problems && state(staleCore, "illuminated") == State::kStaysOff &&
+		CHECK(staleCore.problems.size() == 2 && staleCore.boxLines.size() == 1 && ItemAt(staleCore.boxLines, 0) == ItemAt(staleCore.problems, 1) &&
+			  state(staleCore, "illuminated") == State::kStaysOff &&
 			  ItemAt(staleCore.problems, 0).starts_with("Illuminated Core Framework's own MMSF settings file does not match this Illuminated Core "
 														"Framework (1.2.0)"));
 		for (const auto& doubtful : { MmsfList({ mmsf("illuminated", "4.0"), mmsf("wards", "5.0"), coreOwn, coreOwn }),
 				 MmsfList({ mmsf("illuminated", "4.0"), mmsf("wards", "5.0"), "\xEF\xBB\xBF" + coreOwn }),
 				 MmsfList({ mmsf("illuminated", "4.0"), mmsf("wards", "5.0"), R"({"notifications":"bad",)" + coreOwn.substr(1) }) }) {
 			const auto doubt = look(two, doubtful);
-			CHECK(doubt.problems.size() == 1 && doubt.boxLines.size() == 1 && ItemAt(doubt.problems, 0).find("does not match") != std::string::npos);
+			CHECK(doubt.problems.size() == 1 && doubt.boxLines.empty() && ItemAt(doubt.problems, 0).find("does not match") != std::string::npos);
 		}
 		// a mod's own manifest with a byte order mark: MMSF may never have read it, so its range line goes in the box
 		const auto markedOwn = look(two, MmsfList({ "\xEF\xBB\xBF" + MmsfText("illuminated-mod", "4.0", "1.3"), mmsf("wards", "5.0"), coreOwn }));
@@ -576,15 +602,17 @@ namespace
 		};
 		const auto some = look(bad, ranges);
 		CHECK(some.boxLines.size() < some.problems.size() && !some.boxLines.empty() && inOrder(some.problems, some.boxLines));
-		// MMSF itself not loaded: its box never shows, so the lines it would have said go in the core's, after one line naming it
+		// MMSF itself not loaded: its box never shows, so the lines it would have said go in the core's; the line naming the missing
+		// requirement is on the page and in the log only (his rule of 2026-12-02)
 		const auto noMmsf = Look({ two, {}, kParts, kCoreNow, kFeatures, {}, false, 0, false, ranges, false, false });
-		CHECK(noMmsf.problems.size() == 3 && noMmsf.boxLines == noMmsf.problems &&
+		CHECK(noMmsf.problems.size() == 3 && noMmsf.boxLines.size() == 2 && ItemAt(noMmsf.boxLines, 0) == ItemAt(noMmsf.problems, 1) &&
+			  ItemAt(noMmsf.boxLines, 1) == ItemAt(noMmsf.problems, 2) &&
 			  ItemAt(noMmsf.problems, 0) ==
 				  "Mini's Micro-Systems Framework (MMSF) is not loaded. Illuminated Core Framework needs it: install it, then start the game again.");
 		CHECK(state(noMmsf, "illuminated") == State::kStaysOff && state(noMmsf, "wards") == State::kStaysOff);
-		// a mod whose manifests are all in order still runs without it, and the box still names the requirement
+		// a mod whose manifests are all in order still runs without it, and the page names the requirement - no box
 		const auto plain = Look({ two, {}, kParts, kCoreNow, kFeatures, {}, false, 0, false, versions, false, false });
-		CHECK(plain.problems.size() == 1 && plain.boxLines.size() == 1 && state(plain, "illuminated") == State::kRuns &&
+		CHECK(plain.problems.size() == 1 && plain.boxLines.empty() && BoxText(plain, Menu::kLoaded).empty() && state(plain, "illuminated") == State::kRuns &&
 			  ItemAt(plain.problems, 0).starts_with("Mini's Micro-Systems Framework (MMSF) is not loaded."));
 		// with no mod of the core's installed, MMSF missing is no concern of the core's
 		CHECK(Look({ {}, {}, kParts, kCoreNow, kFeatures, {}, false, 0, false, {}, false, false }).problems.empty());
@@ -610,9 +638,9 @@ namespace
 		CHECK(box.starts_with("Illuminated Core Framework\n\n- ") && box.find("And 4 more.") != std::string::npos);
 		CHECK(box.ends_with("The whole list is on the Problems found page of the menu and in IlluminatedCore.log."));
 		CHECK(BoxText(clash, Menu::kLoaded).find("And ") == std::string::npos);
-		// without the menu framework: its line first, the survey's lines after it, and only the log pointed at
+		// without the menu framework: no line of its own (a missing requirement, the log's), the survey's lines, only the log pointed at
 		const auto bare = BoxText(mixed, Menu::kMissing, 2);
-		CHECK(bare.starts_with(std::format("Illuminated Core Framework\n\n- {}\n- ", kNoMenu)) && bare.find("And 4 more.") != std::string::npos);
+		CHECK(bare.starts_with("Illuminated Core Framework\n\n- ") && bare.find(kNoMenu) == std::string::npos && bare.find("And 4 more.") != std::string::npos);
 		CHECK(bare.ends_with("\n\nThe whole list is in IlluminatedCore.log.") && bare.find("Problems found") == std::string::npos);
 		// Skyrim VR, where it has no version: no line of its own, nothing at all with nothing else to say, the log pointed at
 		const auto vr = BoxText(mixed, Menu::kNoneOnVr, 2);
@@ -671,7 +699,7 @@ namespace
 		CHECK(BoxText(longOnes, Menu::kLoaded).find("And 1 more.") != std::string::npos);
 		longOnes.boxLines.assign(7, std::string(20, 'x'));
 		CHECK(BoxText(longOnes, Menu::kLoaded).find("And 2 more.") != std::string::npos);
-		// the missing menu framework's line stands outside that count: the same lines are shown with it
+		// a missing menu framework adds no line (the log's): the same lines are shown with it
 		CHECK(BoxText(longOnes, Menu::kMissing).find("And 2 more.") != std::string::npos);
 
 		// many files, all hostile: nothing throws, every one is named

@@ -244,7 +244,7 @@ namespace Core
 			SKSE::log::info("menu: SKSE Menu Framework has no Skyrim VR version, so there is no menu; Settings.ini applies");
 			return;
 		case SurveyText::Menu::kMissing:
-			// the post-load survey already logged it and put it in the box (Kernel.cpp Look)
+			// the post-load survey already logged it (Kernel.cpp Look); a missing requirement is never a box (plugin coding.md section 3)
 			SKSE::log::error("menu: no menu, since SKSE Menu Framework did not load; Settings.ini still applies");
 			return;
 		default:

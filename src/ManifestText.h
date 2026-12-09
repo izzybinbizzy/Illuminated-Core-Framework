@@ -370,6 +370,11 @@ namespace ManifestText
 					if (!out.needsCoreMax) {
 						return refused(std::format("its \"maximumVersion\" for {} is not a version such as 1.0.0", kCoreId));
 					}
+					// a range no core meets: MMSF calls it invalid (CompatibilityChecker.cpp EvaluateCompatibility, main a0912a8), so the
+					// core says what is wrong with the file instead of naming a version to update to that would not help
+					if (out.needsCore > *out.needsCoreMax) {
+						return refused(std::format("its \"minimumVersion\" for {} is above its \"maximumVersion\"", kCoreId));
+					}
 				}
 				if (auto notice = Detail::Text(need, "notification"); notice && Plain(*notice, 200)) {
 					out.notice = std::move(*notice);
@@ -530,10 +535,12 @@ namespace ManifestText
 				a_manifest.mmsf, name);
 		case Verdict::kMmsfUnusable:
 			{
+				// a file the mod's author wrote wrong (a version of four numbers, a range no core meets) is mended by an update, a
+				// damaged copy by installing again: both named
 				const auto found = FindMmsf(a_all, a_manifest.mmsf);
 				return std::format(
 					"{}'s MMSF settings file (the one with the id \"{}\") cannot be used: {}. It stays off until the mod is "
-					"installed again.",
+					"updated or installed again.",
 					name, a_manifest.mmsf, found.first ? found.first->problem : std::string("it could not be read"));
 			}
 		case Verdict::kDataTooOld:

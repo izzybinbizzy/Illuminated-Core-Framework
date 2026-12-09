@@ -71,6 +71,12 @@ namespace SwitchesText
 		std::vector<std::pair<std::string_view, bool>> switches{};
 		// each line that could not be used, with its line number
 		std::vector<std::string> problems{};
+		// a well-formed line naming a part this core does not have (a newer or older version's part, one typed ahead of its mod):
+		// kept as written, so a save writes it back and a later core that has the part finds the player's switch
+		std::vector<std::pair<std::string, bool>> others{};
+		// each kept line, with its line number: for the page and the log, never a box - a line every save writes back would
+		// otherwise name itself at every start with nothing in the menu to clear it
+		std::vector<std::string> notes{};
 	};
 
 	// a_modules: the ids this core knows; the views in the result point into it
@@ -106,7 +112,14 @@ namespace SwitchesText
 				continue;
 			}
 			if (known == a_modules.end()) {
-				out.problems.push_back(std::format("line {}: no part of this name", number));
+				const auto other = OnOff(Trim(line.substr(eq + 1)));
+				if (!key.empty() && other &&
+					std::ranges::none_of(out.others, [key](const auto& a_line) { return Same(a_line.first, key); })) {
+					out.others.emplace_back(std::string(key), *other);
+					out.notes.push_back(std::format("line {}: no part of this name in this version; its switch is kept for a version that has it", number));
+				} else {
+					out.problems.push_back(std::format("line {}: no part of this name", number));
+				}
 				continue;
 			}
 			const auto answer = OnOff(Trim(line.substr(eq + 1)));
@@ -194,14 +207,18 @@ namespace SwitchesText
 		return it == a_users.switches.end() || it->second;
 	}
 
-	// the whole file, every part with its switch, then every mod that named itself with its own
+	// the whole file, every part with its switch and every line the file held for a part this core does not have (Read::others),
+	// then every mod that named itself with its own
 	[[nodiscard]] inline std::string Text(std::span<const std::pair<std::string_view, bool>> a_switches,
-		std::span<const std::pair<std::string, bool>>                                        a_users = {})
+		std::span<const std::pair<std::string, bool>> a_users = {}, std::span<const std::pair<std::string, bool>> a_others = {})
 	{
 		std::string out =
 			"; Illuminated Core Framework - which parts run. Read when the game starts; a change takes hold from the next start.\n"
 			"; Each line: the part's name, then on or off. The same switches are on the menu's Installed page.\n\n[Modules]\n";
 		for (const auto& [module, on] : a_switches) {
+			out += std::format("{} = {}\n", module, on ? "on" : "off");
+		}
+		for (const auto& [module, on] : a_others) {
 			out += std::format("{} = {}\n", module, on ? "on" : "off");
 		}
 		if (!a_users.empty()) {
