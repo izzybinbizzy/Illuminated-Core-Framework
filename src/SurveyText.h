@@ -66,7 +66,8 @@ namespace SurveyText
 		std::span<const Mmsf> mmsf{};
 		bool                  mmsfUnread{ false };
 		// MMSF's own plugin is loaded: only then does its box at the main menu say what ManifestText::MmsfSays leaves out of the
-		// core's. A player who left the requirement out gets those lines in the core's box, after a line naming the requirement
+		// core's. A player who left the requirement out gets those lines in the core's box; the requirement itself is named on the
+		// page and in the log only, never in a box (his rule of 2026-12-02, plugin coding.md section 3)
 		bool mmsfRuns{ true };
 		// MMSF manifests of SKSE\Plugins left unread because it holds more than a start reads
 		std::size_t mmsfLeftOut{ 0 };
@@ -176,14 +177,17 @@ namespace SurveyText
 		const bool clash = lighting.size() > 1;
 
 		// a requirement left out: the core's parts still run (the core reads the MMSF manifests itself), but MMSF's own box is
-		// missing, so the lines it would have said go in the core's (below)
+		// missing, so the lines it would have said go in the core's (below). The requirement itself is said on the page and in the
+		// log only: a missing or old required file is never a box (his rule of 2026-12-02, plugin coding.md section 3)
 		if (!a_in.mmsfRuns && !found.empty()) {
 			say(std::format("Mini's Micro-Systems Framework (MMSF) is not loaded. {} needs it: install it, then start the game again.",
-				ManifestText::kCore));
+					ManifestText::kCore),
+				false);
 		}
 		// MMSF measures every mod's range against the core's own manifest: missing, it warns that the core is not installed; held
-		// twice or from another version, it measures against the wrong core. Said once, and the range lines then stay in the box.
-		// Not found in a folder read only in part is not called missing: the line naming the unread folder says it
+		// twice or from another version, it measures against the wrong core. Said once on the page and in the log (the core's own
+		// required file, so never in the box), and the range lines then go in the box. Not found in a folder read only in part is
+		// not called missing: the line naming the unread folder says it
 		const auto coreCopies = ManifestText::FindMmsf(a_in.mmsf, ManifestText::kCoreId).count;
 		const bool partRead = a_in.mmsfUnread || a_in.mmsfLeftOut > 0;
 		if (a_in.mmsfRuns && !found.empty() && !ManifestText::CoreSeen(a_in.mmsf, a_in.core) && (coreCopies > 0 || !partRead)) {
@@ -193,7 +197,8 @@ namespace SurveyText
 						ManifestText::kCore, ManifestText::kCoreId, ManifestText::kCore) :
 					std::format("{}'s own MMSF settings file does not match this {} ({}): MMSF checks the mods that need it against "
 								"another version. Install {} again, and remove any other copy of {}settings.json.",
-						ManifestText::kCore, ManifestText::kCore, ManifestText::Shown(a_in.core), ManifestText::kCore, ManifestText::kCoreId));
+						ManifestText::kCore, ManifestText::kCore, ManifestText::Shown(a_in.core), ManifestText::kCore, ManifestText::kCoreId),
+				false);
 		}
 		const auto twice = ManifestText::Duplicates(found);
 		for (const auto& id : twice) {
@@ -319,26 +324,23 @@ namespace SurveyText
 		}
 	}
 
-	// the box's line when it did not load
+	// the log's line when it did not load: a missing requirement is never a box (his rule of 2026-12-02, plugin coding.md section 3),
+	// and with no menu there is no Problems found page to hold it
 	inline constexpr std::string_view kNoMenu =
 		"SKSE Menu Framework is required and did not load. Install it from Nexus (mod 120352): until then there are no settings "
 		"pages, and Settings.ini still applies.";
 
-	// the one box of a start: a missing menu framework first, then the first box lines in full while they fit (the first always,
-	// a_most at most), the rest counted. Empty when there is nothing MMSF's own box does not already say
+	// the one box of a start: the first box lines in full while they fit (the first always, a_most at most), the rest counted.
+	// Empty when there is nothing MMSF's own box does not already say. A missing requirement is never in it - SKSE Menu Framework
+	// (kNoMenu, the log's), MMSF, the core's own MMSF file (Look keeps those to the page and the log); a_menu says only where the
+	// whole list can be read
 	[[nodiscard]] inline std::string BoxText(const Survey& a_survey, Menu a_menu, std::size_t a_most = 5)
 	{
 		const auto& lines = a_survey.boxLines;
-		if (lines.empty() && a_menu != Menu::kMissing) {
+		if (lines.empty()) {
 			return {};
 		}
 		std::string out = std::format("{}\n", ManifestText::kCore);
-		if (a_menu == Menu::kMissing) {
-			out += std::format("\n- {}", kNoMenu);
-		}
-		if (lines.empty()) {
-			return out;
-		}
 		std::size_t shown = 0;
 		std::size_t used = 0;
 		while (shown < std::min(a_most, lines.size()) && (shown == 0 || used + lines[shown].size() <= kBoxRoom)) {

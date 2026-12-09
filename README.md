@@ -27,8 +27,9 @@ released.
   installed twice, or when two mods that light the same spells are both installed. Every one is on the menu's Problems found
   page and in `IlluminatedCore.log`; the ONE message box at the main menu holds the ones MMSF's own box does not already say
   (a range of the core not met and an id held twice are MMSF's) - and those too whenever MMSF may not have read the same files:
-  MMSF not loaded, the core's own MMSF manifest missing, doubled or from another version (said in a line of its own), or a
-  mod's MMSF manifest starting with a byte order mark.
+  MMSF not loaded, the core's own MMSF manifest missing, doubled or from another version, or a mod's MMSF manifest starting
+  with a byte order mark. A missing or old requirement itself (MMSF, SKSE Menu Framework, the core's own MMSF manifest) is
+  never in the box: the Problems found page and `IlluminatedCore.log` name it.
 - A switch per part, and one per mod using the interface, on the menu's Installed page, kept in
   `SKSE\Plugins\IlluminatedCore\Settings.ini`; a change takes hold from the next game start.
 - With no mod installed it runs nothing: no hook, no event sink, no task.
@@ -64,7 +65,7 @@ manifest, `IlluminatedCoreFrameworksettings.json`, so MMSF checks every mod's ra
 
 ## Requires
 SKSE, Address Library for SKSE Plugins, SKSE Menu Framework, Mini's Micro-Systems Framework (MMSF) and Luma Utility - all
-required; without SKSE Menu Framework there is no menu and one box at the main menu says so. Skyrim VR: SKSE VR and the VR
+required; without SKSE Menu Framework there is no menu, and `IlluminatedCore.log` says so (no box). Skyrim VR: SKSE VR and the VR
 version of Address Library, 0.295.0 or newer (the lights' pulse and fade need it; with an older one they stay steady), with the
 VR build (a build on the wrong game stays off and says so in a box); SKSE Menu Framework has no VR version, so on
 VR there is no menu and the switches are set in `Settings.ini` by hand: make `Data\SKSE\Plugins\IlluminatedCore\Settings.ini`
