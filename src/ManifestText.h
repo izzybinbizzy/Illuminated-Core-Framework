@@ -298,6 +298,11 @@ namespace ManifestText
 					if (!out.needsCoreMax) {
 						return refused(std::format("its \"maximumVersion\" for {} is not a version such as 1.0.0", kCoreId));
 					}
+					// a range no core meets: MMSF calls it invalid (CompatibilityChecker.cpp EvaluateCompatibility, main a0912a8), so the
+					// core says what is wrong with the file instead of naming a version to update to that would not help
+					if (out.needsCore > *out.needsCoreMax) {
+						return refused(std::format("its \"minimumVersion\" for {} is above its \"maximumVersion\"", kCoreId));
+					}
 				}
 				if (auto notice = Detail::Text(need, "notification"); notice && Plain(*notice, 200)) {
 					out.notice = std::move(*notice);

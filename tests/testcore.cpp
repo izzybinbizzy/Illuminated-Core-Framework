@@ -224,6 +224,7 @@ namespace
 				 R"({"MMSFManifest":true,"id":"A","version":"1","compatibility":{}})", R"({"MMSFManifest":true,"id":"A","version":"1","compatibility":[7]})",
 				 R"({"MMSFManifest":true,"id":"A","version":"1","compatibility":[{"id":"IlluminatedCoreFramework"}]})",
 				 R"({"MMSFManifest":true,"id":"A","version":"1","compatibility":[{"id":"IlluminatedCoreFramework","minimumVersion":"1","maximumVersion":"x"}]})",
+				 R"({"MMSFManifest":true,"id":"A","version":"1","compatibility":[{"id":"IlluminatedCoreFramework","minimumVersion":"2.0","maximumVersion":"1.9.9"}]})",
 				 R"({"MMSFManifest":true,"id":"A","version":"1","compatibility":[{"id":"IlluminatedCoreFramework","minimumVersion":"1"},)"
 				 R"({"id":"ILLUMINATEDCOREFRAMEWORK","minimumVersion":"1"}]})" }) {
 			const auto read = ParseMmsf(bad);
@@ -232,6 +233,9 @@ namespace
 				CHECK(read.mmsf->id == "A" && read.mmsf->problem == read.problem);
 			}
 		}
+		// a range of one version is a range (MMSF reads both ends as inclusive)
+		const auto oneVersion = ParseMmsf(MmsfText("A", "1.0", "1.2.0", "1.2"));
+		CHECK(oneVersion.mmsf.has_value() && oneVersion.problem.empty() && oneVersion.mmsf->needsCoreMax == Version{ { 1, 2, 0 } });
 		const auto longId = ParseMmsf(R"({"MMSFManifest":true,"id":"<an id of another mod, longer than any of ours and not plain at all - still MMSF's>","version":"1"})");
 		CHECK(longId.mmsf.has_value() && longId.problem.empty());
 		// an id is matched in any case, as MMSF keys it, and an id held twice is counted
