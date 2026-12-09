@@ -23,6 +23,7 @@
 #include <cstdint>
 #include <format>
 #include <optional>
+#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -116,8 +117,9 @@ namespace ManifestText
 		Version                needsCore{};  // its requirement on the Core: the lowest version, 0 when it names none
 		std::optional<Version> needsCoreMax{};
 		std::string            notice{};  // the requirement's own plain line, when it has one
-		// why the Core cannot judge by it, in one plain sentence; empty when it can. A manifest MMSF loads is kept even so: a module
-		// naming it is told why it stays off, and it still counts as a copy of its id. Any other mod's is no concern of the Core's
+		// why the Core cannot judge by it, in one plain sentence; empty when it can. It is kept even so, whether MMSF loads it or
+		// skips it whole for a field of the wrong kind: a module naming it is told why it stays off, and it still counts as a copy of
+		// its id. Any other mod's is no concern of the Core's
 		std::string problem{};
 		// the file began with a byte order mark: MMSF's reader may refuse it (reflect-cpp over yyjson, read with no flag that
 		// allows one - read in MMSF's source, not run), so MMSF may never warn about it
@@ -162,6 +164,70 @@ namespace ManifestText
 		[[nodiscard]] inline MmsfRead NotMmsf(std::string a_why)
 		{
 			return { std::nullopt, std::move(a_why), true };
+		}
+
+		// a key written twice in one { }: MMSF's reader (reflect-cpp, parsing/ViewReader.hpp assign_if_field_matches) takes the
+		// first and passes the rest over, where nlohmann keeps the last. Dropping every later copy at its key reads what MMSF reads.
+		// A key's depth is its object's start depth plus one; an object's list of keys is begun again at its own start, so a
+		// discarded value whose end is never reported leaves nothing behind
+		[[nodiscard]] inline json FirstKeyWins(std::string_view a_text)
+		{
+			std::vector<std::set<std::string, std::less<>>> seen;
+			const json::parser_callback_t                   firstOnly = [&seen](int a_depth, json::parse_event_t a_event, json& a_parsed) {
+				if (a_event == json::parse_event_t::object_start) {
+					seen.resize(static_cast<std::size_t>(a_depth) + 1);
+					seen.back().clear();
+				} else if (a_event == json::parse_event_t::key && a_depth > 0 && static_cast<std::size_t>(a_depth) <= seen.size() &&
+						   a_parsed.is_string()) {
+					return seen[static_cast<std::size_t>(a_depth) - 1].insert(a_parsed.get<std::string>()).second;
+				}
+				return true;
+			};
+			return json::parse(a_text, firstOnly, false);
+		}
+
+		// the first field MMSF's typed reader knows that holds another kind of value than it reads (rfl's JSON load of
+		// Compatibility::Manifest and Requirement, include/CompatibilityManifest.h): MMSF then reads none of the file, every
+		// requirement in it included. A field it does not know is passed over, as there; a null maximumVersion is its optional left
+		// empty. Empty when every known field is right, the shape of "compatibility" aside
+		[[nodiscard]] inline std::string WrongKind(const json& a_root)
+		{
+			const auto off = [](const json& a_object, const char* a_key, bool (json::*a_is)() const noexcept) {
+				const auto it = a_object.find(a_key);
+				return it != a_object.end() && !((*it).*a_is)();
+			};
+			for (const char* key : { "id", "version" }) {
+				if (off(a_root, key, &json::is_string)) {
+					return std::format("its \"{}\"", key);
+				}
+			}
+			for (const char* key : { "MMSFManifest", "detailedLogging", "notifications" }) {
+				if (off(a_root, key, &json::is_boolean)) {
+					return std::format("its \"{}\"", key);
+				}
+			}
+			// a "compatibility" that is no list, or an entry that is no { }, is refused after this with a line of its own
+			const auto list = a_root.find("compatibility");
+			if (list == a_root.end() || !list->is_array()) {
+				return {};
+			}
+			for (const auto& need : *list) {
+				if (!need.is_object()) {
+					continue;
+				}
+				for (const char* key : { "id", "minimumVersion", "notification" }) {
+					if (off(need, key, &json::is_string)) {
+						return std::format("a \"compatibility\" entry's \"{}\"", key);
+					}
+				}
+				if (off(need, "Required", &json::is_boolean)) {
+					return "a \"compatibility\" entry's \"Required\"";
+				}
+				if (const auto max = need.find("maximumVersion"); max != need.end() && !max->is_string() && !max->is_null()) {
+					return "a \"compatibility\" entry's \"maximumVersion\"";
+				}
+			}
+			return {};
 		}
 
 		inline constexpr std::string_view kMark = "\xEF\xBB\xBF";
@@ -239,14 +305,15 @@ namespace ManifestText
 
 	// an MMSF manifest (Minizbot2012/MMSF, include/CompatibilityManifest.h): only an object with "MMSFManifest": true, a
 	// non-empty "id" and a non-empty "version" is one, as MMSF loads it (LoadManifests passes over one with an empty id or
-	// version); a field MMSF does not know is passed over. The Core reads the id, the version and the requirement naming the
-	// Core (any case); every other requirement is MMSF's own business. MMSF reads a version of any number of parts; the Core
-	// reads three at most (ParseVersion), which every manifest of ours keeps to. A manifest the Core cannot judge by keeps its
-	// id with the reason in problem: it matters only to a module naming that id
+	// version); a field MMSF does not know is passed over, and of a key written twice the first counts. The Core reads the id, the
+	// version and the requirement naming the Core (any case); every other requirement is MMSF's to judge, but a known field of the
+	// wrong kind in any of them makes MMSF read none of the file (WrongKind). MMSF reads a version of any number of parts; the
+	// Core reads three at most (ParseVersion), which every manifest of ours keeps to. A manifest the Core cannot judge by keeps
+	// its id with the reason in problem: it matters only to a module naming that id
 	[[nodiscard]] inline MmsfRead ParseMmsf(std::string_view a_text)
 	{
 		const bool marked = a_text.starts_with(Detail::kMark);
-		const auto root = Detail::json::parse(Detail::NoMark(a_text), nullptr, false);
+		const auto root = Detail::FirstKeyWins(Detail::NoMark(a_text));
 		if (root.is_discarded() || !root.is_object()) {
 			return Detail::NotMmsf("the file is not one { } of settings");
 		}
@@ -266,6 +333,10 @@ namespace ManifestText
 			out.problem = a_why;
 			return MmsfRead{ std::move(out), std::move(a_why), false };
 		};
+		// MMSF reads none of such a file, so the Core never counts it as read by MMSF (CoreSeen, MmsfSays): its box names it
+		if (const auto wrong = Detail::WrongKind(root); !wrong.empty()) {
+			return refused(std::format("{} holds a value of another kind than MMSF reads, so MMSF reads none of the file", wrong));
+		}
 		const auto read = ParseVersion(*version);
 		if (!read) {
 			return refused("its \"version\" is not a version such as 1.0.0 (three numbers at most)");
@@ -293,7 +364,8 @@ namespace ManifestText
 					return refused(std::format("its \"minimumVersion\" for {} is not a version such as 1.0.0", kCoreId));
 				}
 				out.needsCore = *lowest;
-				if (need.contains("maximumVersion")) {
+				// null is MMSF's own way to write no maximum (its optional left empty)
+				if (const auto max = need.find("maximumVersion"); max != need.end() && !max->is_null()) {
 					out.needsCoreMax = Detail::VersionAt(need, "maximumVersion");
 					if (!out.needsCoreMax) {
 						return refused(std::format("its \"maximumVersion\" for {} is not a version such as 1.0.0", kCoreId));

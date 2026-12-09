@@ -234,7 +234,7 @@ namespace Core
 					continue;
 				}
 				if (!read.mmsf->problem.empty()) {
-					SKSE::log::debug("MMSF: {} ({}) is kept with what the core cannot read in it: {}", name, read.mmsf->id, read.problem);
+					SKSE::log::debug("MMSF: {} ({}) is kept, though the core cannot judge by it: {}", name, read.mmsf->id, read.problem);
 				}
 				out.push_back(std::move(*read.mmsf));
 			}

@@ -232,6 +232,38 @@ namespace
 				CHECK(read.mmsf->id == "A" && read.mmsf->problem == read.problem);
 			}
 		}
+		// a known field of another kind than MMSF's typed reader reads makes MMSF read none of the file, another mod's requirement
+		// included: kept with its id and the field named, so the Core never counts that copy as read by MMSF
+		for (const char* wrong : { R"({"MMSFManifest":true,"id":"A","version":"1","notifications":"bad"})",
+				 R"({"MMSFManifest":true,"id":"A","version":"1","detailedLogging":1})", R"({"MMSFManifest":true,"id":"A","version":"1","notifications":null,"compatibility":[]})",
+				 R"({"MMSFManifest":true,"id":"A","version":"1","compatibility":[{"id":"Other","minimumVersion":1}]})",
+				 R"({"MMSFManifest":true,"id":"A","version":"1","compatibility":[{"id":"Other","minimumVersion":"1","Required":"yes"}]})",
+				 R"({"MMSFManifest":true,"id":"A","version":"1","compatibility":[{"id":"Other","minimumVersion":"1","notification":5}]})",
+				 R"({"MMSFManifest":true,"id":"A","version":"1","compatibility":[{"id":"IlluminatedCoreFramework","minimumVersion":"1","maximumVersion":2}]})" }) {
+			const auto read = ParseMmsf(wrong);
+			CHECK(read.mmsf.has_value() && !read.notOurs && read.problem.find("another kind") != std::string::npos && Plain(read.problem, 200));
+		}
+		// the place of the wrong field is named: a requirement's key is never mistaken for the manifest's own
+		CHECK(ParseMmsf(R"({"MMSFManifest":true,"id":"A","version":"1","compatibility":[{"id":7,"minimumVersion":"1"}]})").problem.starts_with("a \"compatibility\" entry's \"id\" holds"));
+		CHECK(ParseMmsf(R"({"MMSFManifest":true,"id":"A","version":"1","notifications":"bad"})").problem.starts_with("its \"notifications\" holds"));
+		// a key written twice counts by its first copy, as MMSF's reader takes it, at the top and inside a requirement
+		CHECK(ParseMmsf(R"({"MMSFManifest":true,"id":"A","version":"1","notifications":"bad","notifications":true})").problem.find("another kind") !=
+			  std::string::npos);
+		CHECK(ParseMmsf(R"({"MMSFManifest":true,"id":"A","version":"1","notifications":true,"notifications":"bad"})").problem.empty());
+		CHECK(ParseMmsf(R"({"MMSFManifest":false,"MMSFManifest":true,"id":"A","version":"1"})").notOurs);
+		const auto twiceKeyed = ParseMmsf(R"({"MMSFManifest":true,"id":"A","version":"1.0","version":"2.0","compatibility":[{"id":"IlluminatedCoreFramework",)"
+										  R"("minimumVersion":"1.1","x":{"minimumVersion":"7"},"minimumVersion":"9"}],"compatibility":7})");
+		CHECK(twiceKeyed.mmsf.has_value() && twiceKeyed.problem.empty());
+		if (twiceKeyed.mmsf) {
+			CHECK(twiceKeyed.mmsf->version == Version{ { 1, 0, 0 } } && twiceKeyed.mmsf->needsCore == Version{ { 1, 1, 0 } });
+		}
+		// a null maximumVersion is MMSF's empty optional: no maximum, nothing refused
+		const auto nullMax = ParseMmsf(R"({"MMSFManifest":true,"id":"A","version":"1","notifications":false,"compatibility":[{"id":"IlluminatedCoreFramework",)"
+									   R"("minimumVersion":"1.2","maximumVersion":null,"Required":true}]})");
+		CHECK(nullMax.mmsf.has_value() && nullMax.problem.empty());
+		if (nullMax.mmsf) {
+			CHECK(nullMax.mmsf->needsCore == Version{ { 1, 2, 0 } } && !nullMax.mmsf->needsCoreMax.has_value());
+		}
 		const auto longId = ParseMmsf(R"({"MMSFManifest":true,"id":"<an id of another mod, longer than any of ours and not plain at all - still MMSF's>","version":"1"})");
 		CHECK(longId.mmsf.has_value() && longId.problem.empty());
 		// an id is matched in any case, as MMSF keys it, and an id held twice is counted
@@ -511,7 +543,8 @@ namespace
 			  ItemAt(staleCore.problems, 0).starts_with("Illuminated Core Framework's own MMSF settings file does not match this Illuminated Core "
 														"Framework (1.2.0)"));
 		for (const auto& doubtful : { MmsfList({ mmsf("illuminated", "4.0"), mmsf("wards", "5.0"), coreOwn, coreOwn }),
-				 MmsfList({ mmsf("illuminated", "4.0"), mmsf("wards", "5.0"), "\xEF\xBB\xBF" + coreOwn }) }) {
+				 MmsfList({ mmsf("illuminated", "4.0"), mmsf("wards", "5.0"), "\xEF\xBB\xBF" + coreOwn }),
+				 MmsfList({ mmsf("illuminated", "4.0"), mmsf("wards", "5.0"), R"({"notifications":"bad",)" + coreOwn.substr(1) }) }) {
 			const auto doubt = look(two, doubtful);
 			CHECK(doubt.problems.size() == 1 && doubt.boxLines.size() == 1 && ItemAt(doubt.problems, 0).find("does not match") != std::string::npos);
 		}
@@ -524,6 +557,11 @@ namespace
 		CHECK(unusable.boxLines == unusable.problems && !row(unusable, "illuminated").dataVersion.has_value() &&
 			  ItemAt(unusable.problems, 0).starts_with("Illuminated - Spell Lighting NG's MMSF settings file (the one with the id \"illuminated-mod\") "
 													   "cannot be used: its \"version\" is not a version such as 1.0.0"));
+		// a mod's own manifest MMSF skips whole for a field of the wrong kind: MMSF warns about nothing in it, so the box says why
+		const auto wrongKind = look(two, MmsfList({ R"({"notifications":"bad",)" + MmsfText("illuminated-mod", "4.0", "1.0").substr(1), mmsf("wards", "5.0"), coreOwn }));
+		CHECK(state(wrongKind, "illuminated") == State::kStaysOff && state(wrongKind, "wards") == State::kRuns && wrongKind.problems.size() == 1);
+		CHECK(wrongKind.boxLines == wrongKind.problems && !row(wrongKind, "illuminated").dataVersion.has_value() &&
+			  ItemAt(wrongKind.problems, 0).find("cannot be used: its \"notifications\" holds a value of another kind") != std::string::npos);
 		// a box line and a page line of one start keep one order: the box's lines are the page's lines less MMSF's
 		const auto inOrder = [](const std::vector<std::string>& a_all, const std::vector<std::string>& a_part) {
 			auto it = a_all.begin();

@@ -191,8 +191,8 @@ namespace SurveyText
 					std::format("{}'s own MMSF settings file ({}settings.json) is missing, so MMSF cannot check the mods that need it. "
 								"Install {} again.",
 						ManifestText::kCore, ManifestText::kCoreId, ManifestText::kCore) :
-					std::format("{}'s own MMSF settings file does not match this {} ({}): MMSF checks the mods that need it against "
-								"another version. Install {} again, and remove any other copy of {}settings.json.",
+					std::format("{}'s own MMSF settings file does not match this {} ({}) or cannot be read by MMSF, so MMSF cannot check "
+								"the mods that need it against this version. Install {} again, and remove any other copy of {}settings.json.",
 						ManifestText::kCore, ManifestText::kCore, ManifestText::Shown(a_in.core), ManifestText::kCore, ManifestText::kCoreId));
 		}
 		const auto twice = ManifestText::Duplicates(found);
