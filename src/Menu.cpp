@@ -158,8 +158,10 @@ namespace Core
 			TextColored(kMuted, "%s", Fill(T("Illuminated Core Framework {}"), ManifestText::Shown(VersionNow())).c_str());
 			RenderSaveState(look, users);
 			if (survey->rows.empty()) {
-				// nothing installed, or files that could not be used: the second is sent on to the page that says why
+				// nothing installed, or files that could not be used: the second is sent on to the page that says why. A mod that uses
+				// the framework only through its interface has no part, and is listed below
 				MenuStyle::Note(survey->filesFound ? T("No mod's part runs. What was wrong when the game started is on the Problems found page.") :
+								!users.empty()     ? T("No mod's part is installed. The mods below use the framework directly.") :
 													 T("No mod that needs Illuminated Core Framework is installed. Nothing runs."));
 				RenderUsers(look, users);
 				return;
