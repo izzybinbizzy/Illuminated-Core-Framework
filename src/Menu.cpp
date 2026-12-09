@@ -229,8 +229,10 @@ namespace Core
 		if (REL::Module::IsVR()) {
 			return SurveyText::Menu::kNoneOnVr;
 		}
-		// its file being there is not enough: a framework that did not load takes every registration and does nothing with it
-		return SKSEMenuFramework::IsInstalled() && GetMenuFrameworkModule() ? SurveyText::Menu::kLoaded : SurveyText::Menu::kMissing;
+		// its loaded module is the answer: its file being there is not enough (a framework that did not load takes every registration
+		// and does nothing with it), and a file look can throw. Windows is asked each time, from any thread, and nothing is kept: the
+		// framework header's own module cache is written by whoever asks first, so only the main thread's registration touches it
+		return ::GetModuleHandleW(L"SKSEMenuFramework") ? SurveyText::Menu::kLoaded : SurveyText::Menu::kMissing;
 	}
 
 	void RegisterMenu()

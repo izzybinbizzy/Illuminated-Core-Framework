@@ -46,9 +46,12 @@ plain text, one line, at most 200 characters.
 ## Requires
 SKSE, Address Library for SKSE Plugins, SKSE Menu Framework, Mini's Micro-Systems Framework (MMSF) and Luma Utility - all
 required; without SKSE Menu Framework there is no menu and one box at the main menu says so. Skyrim VR: SKSE VR and the VR
-version of Address Library, with the VR build (a build on the wrong game stays off and says so in a box); SKSE Menu Framework
-has no VR version, so on VR there is no menu and the switches are set in `Settings.ini`. The VR build is compiled, never played
-by the author.
+version of Address Library, 0.295.0 or newer (an older one leaves the lights steady - no pulse, no fade - and says so in the
+log), with the VR build (a build on the wrong game stays off and says so in a box); SKSE Menu Framework has no VR version, so on
+VR there is no menu and the switches are set in `Settings.ini` by hand: make `Data\SKSE\Plugins\IlluminatedCore\Settings.ini`
+(plain text, UTF-8) with a `[Modules]` section of `<part> = on` / `off` lines and a `[Mods]` section of
+`<the mod's name as it names itself> = on` / `off` lines - for example `[Mods]` and below it `Example Glow = off` (the example script's name) -
+and start the game again; a change takes hold from the next start. The VR build is compiled, never played by the author.
 
 ## Settings
 SKSE Menu Framework > Illuminated Core Framework, saved to `Data\SKSE\Plugins\IlluminatedCore\Settings.ini`.
