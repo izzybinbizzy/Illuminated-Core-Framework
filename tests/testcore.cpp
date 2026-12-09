@@ -386,6 +386,16 @@ namespace
 		CHECK(backUsers.problems.empty() && backUsers.switches.size() == 2 && !IsOn(backUsers, "Glow Plus") && IsOn(backUsers, "Other Mod"));
 		CHECK(Parse(both, kModules).problems.empty() && !IsOn(Parse(both, kModules), "wards") && text.find("[Mods]") == std::string::npos);
 		CHECK(ParseUsers("").switches.empty() && ParseUsers(text).switches.empty() && both.find("you") == std::string::npos);
+		// a part this core does not have (a newer or older core's, one typed ahead of its mod): still named as a problem, and its
+		// switch kept as written, once, so a save writes it back - a later core that has the part finds the player's switch
+		const auto ahead = Parse("[Modules]\nwards = off\nLanterns = off\nlanterns = on\nghost = maybe\n = on\n", kModules);
+		CHECK(ahead.problems.size() == 4 && ahead.others.size() == 1 && ItemAt(ahead.others, 0) == std::pair<std::string, bool>{ "Lanterns", false });
+		CHECK(bad.others.size() == 1 && ItemAt(bad.others, 0) == std::pair<std::string, bool>{ "arcane", true } && read.others.empty());
+		const auto kept = Text(kSaved, kUsers, ahead.others);
+		const auto keptBack = Parse(kept, kModules);
+		CHECK(keptBack.switches.size() == 3 && !IsOn(keptBack, "wards") && keptBack.others == ahead.others && keptBack.problems.size() == 1);
+		constexpr std::array<std::string_view, 4> kLater{ "illuminated", "wards", "creatures", "lanterns" };
+		CHECK(!IsOn(Parse(kept, kLater), "lanterns") && Parse(kept, kLater).others.empty() && ParseUsers(kept).switches.size() == 2);
 	}
 
 	void Surveys()

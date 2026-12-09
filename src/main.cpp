@@ -70,8 +70,11 @@ namespace
 			Core::Guarded("the lighting", []() { Core::ReadLighting(); });
 			Core::Guarded("the box at data load", []() { Core::TellPlayer(); });
 			Core::Guarded("the translation file", []() { SKSE::log::info("{}", Translation::Load("IlluminatedCore")); });
-			// the names given to SKSE Menu Framework come from the translator, which Load's own main-thread task reads first
-			Translation::WhenReady([]() { Core::Guarded("the menu section", []() { Core::RegisterMenu(); }); });
+			// the names given to SKSE Menu Framework come from the translator, which Load's own main-thread task reads first. Queuing
+			// it allocates: guarded alone, so a throw there never skips the interface, the parts' moment and the hooks below
+			Core::Guarded("the menu section's queue", []() {
+				Translation::WhenReady([]() { Core::Guarded("the menu section", []() { Core::RegisterMenu(); }); });
+			});
 			// other mods' light calls are taken from here on
 			Core::Api::DataReady();
 			Core::Tell(Moment::kDataLoad, true);
