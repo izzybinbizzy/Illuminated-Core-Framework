@@ -29,7 +29,9 @@ namespace HookDispatch
 	// handlers of one kind (before or after the game's own call) a slot can hold: half the bits of its armed word
 	inline constexpr std::size_t kMost = 16;
 
-	// a handler's own switch. Any thread; a switch that belongs to no handler (the slot was full or already written) does nothing
+	// a handler's own switch. Any thread, once the handle reached it through a synchronised hand-over (a lock, an atomic, a task):
+	// only then does Arm's release publish the handler Add wrote. A switch that belongs to no handler (the slot was full or
+	// already written) does nothing
 	class Armed
 	{
 	public:
@@ -317,7 +319,8 @@ namespace HookDispatch
 						handler.function(a_args...);
 					}
 				} catch (...) {
-					if (!handler.told.exchange(true) && fault) {
+					// fault is written by Seal, which may come after the arm: its release on sealed publishes it, read with acquire here
+					if (!handler.told.exchange(true) && sealed.load(std::memory_order_acquire) && fault) {
 						fault(handler.part, name);
 					}
 				}
