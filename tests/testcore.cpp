@@ -39,8 +39,9 @@
 
 namespace
 {
-	int gChecks = 0;
-	int gFails = 0;
+	int  gChecks = 0;
+	int  gFails = 0;
+	bool gBench = false;
 
 	void Check(bool a_ok, const char* a_what, int a_line)
 	{
@@ -263,8 +264,18 @@ namespace
 		{
 			const auto root = ManifestText::Detail::FirstKeyWins(
 				R"({"a":[1,{"b":2,"b":3}],"a":{"c":[{"d":1},{"d":2}],"e":{"f":[[]]}},"g":[{"h":1,"h":{"i":[2]}}],"j":null})");
-			CHECK(root.is_object() && root.size() == 3 && root["a"].is_array() && root["a"].size() == 2 && root["a"][1]["b"] == 2 &&
-				  root["g"][0]["h"] == 1 && root["j"].is_null());
+			// the whole value compared: a member a regression drops is a failed check, never a read of a missing key
+			CHECK(root == ManifestText::Detail::json::parse(R"({"a":[1,{"b":2}],"g":[{"h":1}],"j":null})"));
+		}
+		// a NUL byte after a whole manifest is no end of the text: both readers refuse the file, and an escaped \u0000 in a string
+		// is still read
+		{
+			const std::string nul = std::string(R"({"MMSFManifest":true,"id":"A","version":"1"})") + '\0' + R"(,"id":"B"})";
+			CHECK(ManifestText::Detail::FirstKeyWins(nul).is_discarded() && ParseMmsf(nul).notOurs);
+			const std::string moduleNul = std::string(R"({"format":2})") + '\0' + "x";
+			CHECK(!Parse(moduleNul).problem.empty() && Parse(moduleNul).problem.find("not one { }") != std::string::npos);
+			const auto escaped = ManifestText::Detail::FirstKeyWins(R"({"a":"x\u0000y"})");
+			CHECK(escaped == ManifestText::Detail::json{ { "a", std::string("x\0y", 3) } });
 		}
 		// no JSON, two values, or text after the value: nothing is read
 		for (const char* bad : { R"({"a":1)", R"({"a":1} {})", R"({"a":1}x)", R"({"a":,})", "" }) {
@@ -272,9 +283,10 @@ namespace
 		}
 		// a root that is no { } is read as it is, and is no manifest
 		CHECK(ManifestText::Detail::FirstKeyWins("[1,2]").is_array() && ParseMmsf("7").notOurs);
-		// a long list of small { } (20,000 in 60 KB, under the file cap) costs in proportion to its length; nlohmann's filter
-		// callback walks the list again at every }. Ten times the list may take at most thirty times as long, where its square
-		// would take a hundred; each the best of five reads, so a busy moment on the PC does not decide it
+		// a long list of small { } (20,000 in 60 KB, under the file cap) is read whole and refused by its length. What it costs
+		// (nlohmann's filter callback walked the list again at every }) is wall-clock time, which a busy PC can stretch, so the
+		// reading is printed every run and checked only under --bench: ten times the list at most thirty times as long, where
+		// its square would take a hundred, each the best of five reads
 		{
 			const auto list = [](std::size_t a_objects) {
 				std::string text = R"({"MMSFManifest":true,"id":"A","version":"1","compatibility":[)";
@@ -301,7 +313,12 @@ namespace
 			CHECK(longList.size() < 64 * 1024 && ParseMmsf(longList).problem == "its \"compatibility\" is not a short list");
 			const auto shortMs = bestMs(shortList);
 			const auto longMs = bestMs(longList);
-			CHECK(shortMs >= 0.0 && longMs >= 0.0 && longMs < 30.0 * std::max(shortMs, 0.01));
+			CHECK(shortMs >= 0.0 && longMs >= 0.0);
+			std::printf("timing: 2,000 { } read in %.3f ms, 20,000 in %.3f ms (best of five each)%s\n", shortMs, longMs,
+				gBench ? "" : " - checked only under --bench");
+			if (gBench) {
+				CHECK(longMs < 30.0 * std::max(shortMs, 0.01));
+			}
 		}
 		// a null maximumVersion is MMSF's empty optional: no maximum, nothing refused
 		const auto nullMax = ParseMmsf(R"({"MMSFManifest":true,"id":"A","version":"1","notifications":false,"compatibility":[{"id":"IlluminatedCoreFramework",)"
@@ -834,8 +851,9 @@ namespace
 	}
 }
 
-int main()
+int main(int a_argc, char** a_argv)
 {
+	gBench = std::span(a_argv, static_cast<std::size_t>(a_argc)).size() > 1 && std::string_view(a_argv[1]) == "--bench";
 	Versions();
 	Reading();
 	MmsfReading();

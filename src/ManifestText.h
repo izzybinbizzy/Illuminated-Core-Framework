@@ -259,10 +259,18 @@ namespace ManifestText
 			bool               skipNext{ false };
 		};
 
+		// nlohmann's lexer takes a NUL byte outside a string for the end of the text, so a file with one would be read only up to
+		// it; JSON holds no NUL outside a string and refuses one inside, so a text holding one is no JSON (an escaped \u0000 is
+		// six other bytes)
+		[[nodiscard]] inline bool HasNul(std::string_view a_text) noexcept
+		{
+			return a_text.find('\0') != std::string_view::npos;
+		}
+
 		[[nodiscard]] inline json FirstKeyWins(std::string_view a_text)
 		{
 			FirstKeyReader reader;
-			if (!json::sax_parse(a_text, &reader)) {
+			if (HasNul(a_text) || !json::sax_parse(a_text, &reader)) {
 				return json(json::value_t::discarded);
 			}
 			return std::move(reader).Take();
@@ -347,7 +355,8 @@ namespace ManifestText
 	[[nodiscard]] inline Read Parse(std::string_view a_text)
 	{
 		using Detail::Problem;
-		const auto root = Detail::json::parse(Detail::NoMark(a_text), nullptr, false);
+		const auto root = Detail::HasNul(a_text) ? Detail::json(Detail::json::value_t::discarded) :
+		                                           Detail::json::parse(Detail::NoMark(a_text), nullptr, false);
 		if (root.is_discarded() || !root.is_object()) {
 			return Problem("the file is not one { } of settings");
 		}
