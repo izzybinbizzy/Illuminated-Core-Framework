@@ -23,7 +23,6 @@
 #include <cstdint>
 #include <format>
 #include <optional>
-#include <set>
 #include <span>
 #include <string>
 #include <string_view>
@@ -167,23 +166,106 @@ namespace ManifestText
 		}
 
 		// a key written twice in one { }: MMSF's reader (reflect-cpp, parsing/ViewReader.hpp assign_if_field_matches) takes the
-		// first and passes the rest over, where nlohmann keeps the last. Dropping every later copy at its key reads what MMSF reads.
-		// A key's depth is its object's start depth plus one; an object's list of keys is begun again at its own start, so a
-		// discarded value whose end is never reported leaves nothing behind
-		[[nodiscard]] inline json FirstKeyWins(std::string_view a_text)
+		// first and passes the rest over, where nlohmann keeps the last. This reader builds the tree as MMSF reads it, in one pass
+		// that touches each value once: a later copy of a key is passed over whole as it is read. nlohmann's filter callback
+		// cannot be used for it: at the end of every { } it walks the parent's whole list again for a discarded value, so a list
+		// of many small { } costs the square of its length, which the file's size cap does not bound
+		class FirstKeyReader final : public nlohmann::json_sax<json>
 		{
-			std::vector<std::set<std::string, std::less<>>> seen;
-			const json::parser_callback_t                   firstOnly = [&seen](int a_depth, json::parse_event_t a_event, json& a_parsed) {
-				if (a_event == json::parse_event_t::object_start) {
-					seen.resize(static_cast<std::size_t>(a_depth) + 1);
-					seen.back().clear();
-				} else if (a_event == json::parse_event_t::key && a_depth > 0 && static_cast<std::size_t>(a_depth) <= seen.size() &&
-						   a_parsed.is_string()) {
-					return seen[static_cast<std::size_t>(a_depth) - 1].insert(a_parsed.get<std::string>()).second;
+		public:
+			[[nodiscard]] json Take() && { return std::move(root); }
+
+			bool null() override { return Put(json(nullptr)); }
+			bool boolean(bool a_value) override { return Put(json(a_value)); }
+			bool number_integer(number_integer_t a_value) override { return Put(json(a_value)); }
+			bool number_unsigned(number_unsigned_t a_value) override { return Put(json(a_value)); }
+			bool number_float(number_float_t a_value, const string_t&) override { return Put(json(a_value)); }
+			bool string(string_t& a_value) override { return Put(json(std::move(a_value))); }
+			// JSON text holds no binary value
+			bool binary(binary_t&) override { return false; }
+			bool start_object(std::size_t) override { return Open(json::value_t::object); }
+			bool start_array(std::size_t) override { return Open(json::value_t::array); }
+			bool end_object() override { return Close(); }
+			bool end_array() override { return Close(); }
+
+			bool key(string_t& a_key) override
+			{
+				// a key is read only inside a { }: one that is open, or one passed over
+				if (skipped == 0) {
+					skipNext = open.back()->contains(a_key);
+					if (!skipNext) {
+						pending = std::move(a_key);
+					}
 				}
 				return true;
-			};
-			return json::parse(a_text, firstOnly, false);
+			}
+
+			bool parse_error(std::size_t, const std::string&, const nlohmann::detail::exception&) override { return false; }
+
+		private:
+			// the value goes into the innermost open { } or [ ], or becomes the root. An open container's place stays valid: a [ ]
+			// grows only after every container inside it has closed, and a { } keeps its members where they are
+			json* Place(json a_value)
+			{
+				if (open.empty()) {
+					root = std::move(a_value);
+					return &root;
+				}
+				auto& parent = *open.back();
+				if (parent.is_array()) {
+					return &parent.emplace_back(std::move(a_value));
+				}
+				return &(parent[pending] = std::move(a_value));
+			}
+
+			// a value passed over is a later copy of a key, or anything inside one
+			[[nodiscard]] bool PassedOver() noexcept
+			{
+				return skipped > 0 || std::exchange(skipNext, false);
+			}
+
+			bool Put(json a_value)
+			{
+				if (!PassedOver()) {
+					Place(std::move(a_value));
+				}
+				return true;
+			}
+
+			bool Open(json::value_t a_kind)
+			{
+				if (PassedOver()) {
+					++skipped;
+				} else {
+					open.push_back(Place(json(a_kind)));
+				}
+				return true;
+			}
+
+			bool Close()
+			{
+				if (skipped > 0) {
+					--skipped;
+				} else {
+					open.pop_back();
+				}
+				return true;
+			}
+
+			json               root{};
+			std::vector<json*> open{};
+			string_t           pending{};
+			std::size_t        skipped{ 0 };
+			bool               skipNext{ false };
+		};
+
+		[[nodiscard]] inline json FirstKeyWins(std::string_view a_text)
+		{
+			FirstKeyReader reader;
+			if (!json::sax_parse(a_text, &reader)) {
+				return json(json::value_t::discarded);
+			}
+			return std::move(reader).Take();
 		}
 
 		// the first field MMSF's typed reader knows that holds another kind of value than it reads (rfl's JSON load of

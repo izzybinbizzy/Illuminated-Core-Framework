@@ -166,7 +166,8 @@ namespace IlluminatedCore
 
 		// ---- a share of a light's brightness
 		// a factor this plugin puts on every light of a core part (0 = dark, 1 = no say, at most 16). Several plugins' shares
-		// multiply into the core's "outside" voice, held to 16 in all. a_part null = every part
+		// multiply into the core's "outside" voice, held to 16 in all. a_part null = every part. No part reads that voice yet:
+		// a share is kept and changes no light until one does
 		APIResult (*SetShare)(Handle a_handle, const char* a_part, float a_share) noexcept;
 		// the share back to no say (1)
 		APIResult (*ClearShare)(Handle a_handle, const char* a_part) noexcept;

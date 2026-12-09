@@ -21,18 +21,22 @@ released.
   `SKSE\Plugins\IlluminatedCore\Modules\<part>.json` (at most 64 files, at most 64 KB each): the part each wakes and the MMSF
   manifest of the mod. It then opens the files MMSF reads as manifests (`SKSE\Plugins\*settings.json`, the `.json` in lower
   case, as MMSF itself picks them - the format of Mini's Micro-Systems Framework): the mod's version and the range of this core
-  it runs with. It opens at most 512 of them, other mods' settings files of that name counted too; the rest stay unread, the
-  message box says how many, and a mod whose manifest was among them is shown as having none. A file MMSF passes over (no
-  `"MMSFManifest": true`, no `id` or `version`) is passed over here too, and no other mod's file is named as a fault.
-- A part stays off when its module file is broken, when this core does not have the part, when the mod's MMSF manifest is
-  missing, installed twice or one the core cannot use (such as a version of four numbers, or a field holding a value MMSF
-  cannot read, so MMSF reads none of it), when the mod is older than this core runs or needs a core outside this one, when
-  one mod is installed twice, or when two mods that light the same spells are both installed. Every one is on the menu's Problems found
-  page and in `IlluminatedCore.log`; the ONE message box at the main menu holds the ones MMSF's own box does not already say
-  (a range of the core not met and an id held twice are MMSF's) - and those too whenever MMSF may not have read the same files:
-  MMSF not loaded, the core's own MMSF manifest missing, doubled or from another version, or a mod's MMSF manifest starting
-  with a byte order mark. A missing or old requirement itself (MMSF, SKSE Menu Framework, the core's own MMSF manifest) is
-  never in the box: the Problems found page and `IlluminatedCore.log` name it.
+  it runs with. It opens at most 512 of them, other mods' settings files of that name counted too; the rest stay unread (the
+  Problems found page and the log say how many, the message box too unless earlier lines fill it), and a mod whose manifest
+  was among them is shown as having none. A file MMSF passes over (no `"MMSFManifest": true`, no `id` or `version`) is
+  passed over here too, and no other mod's file is named as a fault.
+- A part stays off when its module file is broken, when one mod is installed twice, when two mods that light the same
+  spells are both installed, or when an old version of the mod still runs, each said in a line of its own; and otherwise for the first of these that holds, checked in this
+  order: this core does not have the part; the mod's MMSF manifest is missing, installed twice or one the core cannot use
+  (such as a version of four numbers, or a field holding a value MMSF cannot read, so MMSF reads none of it); the mod is
+  older than this core runs; it needs a core outside this one; it needs something this core does not have. A mod is named
+  with that first reason only: one whose part this core does not have is not also named for a missing MMSF manifest. Every
+  line is on the menu's Problems found page and in `IlluminatedCore.log`; the ONE message box at the main menu holds the
+  ones MMSF's own box does not already say (a range of the core not met and an id held twice are MMSF's) - and those too
+  whenever MMSF may not have read the same files: MMSF not loaded, the core's own MMSF manifest missing, doubled or from
+  another version, or a mod's MMSF manifest starting with a byte order mark. The box shows the first five of those lines at
+  most, fewer when they pass 600 characters, and counts the rest. A missing or old requirement itself (MMSF, SKSE Menu
+  Framework, the core's own MMSF manifest) is never in the box: the Problems found page and `IlluminatedCore.log` name it.
 - A switch per part, and one per mod using the interface, on the menu's Installed page, kept in
   `SKSE\Plugins\IlluminatedCore\Settings.ini`; a change takes hold from the next game start.
 - With no mod installed it runs nothing: no hook, no event sink, no task.

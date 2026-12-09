@@ -25,6 +25,7 @@
 
 #include <algorithm>
 #include <array>
+#include <chrono>
 #include <cstddef>
 #include <cstdio>
 #include <format>
@@ -257,6 +258,50 @@ namespace
 		CHECK(twiceKeyed.mmsf.has_value() && twiceKeyed.problem.empty());
 		if (twiceKeyed.mmsf) {
 			CHECK(twiceKeyed.mmsf->version == Version{ { 1, 0, 0 } } && twiceKeyed.mmsf->needsCore == Version{ { 1, 1, 0 } });
+		}
+		// a later copy of a key is passed over whole, whatever it holds, and the read goes on where it ends
+		{
+			const auto root = ManifestText::Detail::FirstKeyWins(
+				R"({"a":[1,{"b":2,"b":3}],"a":{"c":[{"d":1},{"d":2}],"e":{"f":[[]]}},"g":[{"h":1,"h":{"i":[2]}}],"j":null})");
+			CHECK(root.is_object() && root.size() == 3 && root["a"].is_array() && root["a"].size() == 2 && root["a"][1]["b"] == 2 &&
+				  root["g"][0]["h"] == 1 && root["j"].is_null());
+		}
+		// no JSON, two values, or text after the value: nothing is read
+		for (const char* bad : { R"({"a":1)", R"({"a":1} {})", R"({"a":1}x)", R"({"a":,})", "" }) {
+			CHECK(ManifestText::Detail::FirstKeyWins(bad).is_discarded());
+		}
+		// a root that is no { } is read as it is, and is no manifest
+		CHECK(ManifestText::Detail::FirstKeyWins("[1,2]").is_array() && ParseMmsf("7").notOurs);
+		// a long list of small { } (20,000 in 60 KB, under the file cap) costs in proportion to its length; nlohmann's filter
+		// callback walks the list again at every }. Ten times the list may take at most thirty times as long, where its square
+		// would take a hundred; each the best of five reads, so a busy moment on the PC does not decide it
+		{
+			const auto list = [](std::size_t a_objects) {
+				std::string text = R"({"MMSFManifest":true,"id":"A","version":"1","compatibility":[)";
+				for (std::size_t i = 0; i < a_objects; ++i) {
+					text += i ? ",{}" : "{}";
+				}
+				return text + "]}";
+			};
+			const auto bestMs = [](const std::string& a_text) {
+				double best = 1e30;
+				for (int run = 0; run < 5; ++run) {
+					const auto start = std::chrono::steady_clock::now();
+					const auto root = ManifestText::Detail::FirstKeyWins(a_text);
+					const auto ms = std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - start).count();
+					if (!root.is_object()) {
+						return -1.0;
+					}
+					best = std::min(best, ms);
+				}
+				return best;
+			};
+			const auto shortList = list(2000);
+			const auto longList = list(20000);
+			CHECK(longList.size() < 64 * 1024 && ParseMmsf(longList).problem == "its \"compatibility\" is not a short list");
+			const auto shortMs = bestMs(shortList);
+			const auto longMs = bestMs(longList);
+			CHECK(shortMs >= 0.0 && longMs >= 0.0 && longMs < 30.0 * std::max(shortMs, 0.01));
 		}
 		// a null maximumVersion is MMSF's empty optional: no maximum, nothing refused
 		const auto nullMax = ParseMmsf(R"({"MMSFManifest":true,"id":"A","version":"1","notifications":false,"compatibility":[{"id":"IlluminatedCoreFramework",)"
