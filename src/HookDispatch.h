@@ -40,14 +40,15 @@ namespace HookDispatch
 		void Arm() const noexcept
 		{
 			if (word) {
-				word->fetch_or(bit, std::memory_order_relaxed);
+				// release: the handler's entry, written before its switch, is published with the bit (Call reads it with acquire)
+				word->fetch_or(bit, std::memory_order_release);
 			}
 		}
 
 		void Disarm() const noexcept
 		{
 			if (word) {
-				word->fetch_and(~bit, std::memory_order_relaxed);
+				word->fetch_and(~bit, std::memory_order_release);
 			}
 		}
 
@@ -195,16 +196,16 @@ namespace HookDispatch
 		// a thunk's whole body; a_original is the game's own function at the place that thunk was written
 		R Call(Original a_original, A... a_args)
 		{
-			if (beforeCount != 0) {
-				if (const auto word = armed.load(std::memory_order_relaxed) & kBeforeBits) {
-					RunBefore(word, a_args...);
-				}
+			// the armed words are the only thing a thunk reads before a handler: acquire, so every handler a set bit names is read
+			// whole on any thread (a plain mov on x86, the cost of the relaxed read it replaces)
+			if (const auto word = armed.load(std::memory_order_acquire) & kBeforeBits) {
+				RunBefore(word, a_args...);
 			}
 			if constexpr (std::is_void_v<R>) {
 				if (!Answered(a_args...)) {
 					a_original(a_args...);
 				}
-				if (const auto word = armed.load(std::memory_order_relaxed) >> kMost) {
+				if (const auto word = armed.load(std::memory_order_acquire) >> kMost) {
 					RunAfter(word, a_args...);
 				}
 			} else {
@@ -212,7 +213,7 @@ namespace HookDispatch
 				if (!Answered(result, a_args...)) {
 					result = a_original(a_args...);
 				}
-				if (const auto word = armed.load(std::memory_order_relaxed) >> kMost) {
+				if (const auto word = armed.load(std::memory_order_acquire) >> kMost) {
 					RunAfter(word, result, a_args...);
 				}
 				return result;
@@ -331,14 +332,11 @@ namespace HookDispatch
 		void RunBefore(std::uint32_t a_word, A... a_args) { static_cast<void>(Run(before, a_word, a_args...)); }
 
 		// the Instead handlers on the thunk's own copies of the arguments, so what one changes reaches the game's call; a slot with
-		// none costs one read of a count
+		// none costs one read of its armed word (0)
 		template <class... Args>
 		[[nodiscard]] bool Answered(Args&... a_args)
 		{
-			if (insteadCount == 0) {
-				return false;
-			}
-			const auto word = insteadArmed.load(std::memory_order_relaxed);
+			const auto word = insteadArmed.load(std::memory_order_acquire);
 			return word != 0 && Run(instead, word, a_args...);
 		}
 
