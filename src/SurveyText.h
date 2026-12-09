@@ -179,7 +179,10 @@ namespace SurveyText
 		// a requirement left out: the core's parts still run (the core reads the MMSF manifests itself), but MMSF's own box is
 		// missing, so the lines it would have said go in the core's (below). The requirement itself is said on the page and in the
 		// log only: a missing or old required file is never a box (his rule of 2026-12-02, plugin coding.md section 3)
-		if (!a_in.mmsfRuns && !found.empty()) {
+		// a mod is installed when its module file is there, read or not: a mod whose file is broken still needs MMSF once it is
+		// put right, so the requirement is named beside the broken file's own line
+		const bool modInstalled = !a_in.files.empty();
+		if (!a_in.mmsfRuns && modInstalled) {
 			say(std::format("Mini's Micro-Systems Framework (MMSF) is not loaded. {} needs it: install it, then start the game again.",
 					ManifestText::kCore),
 				false);
@@ -190,7 +193,7 @@ namespace SurveyText
 		// not called missing: the line naming the unread folder says it
 		const auto coreCopies = ManifestText::FindMmsf(a_in.mmsf, ManifestText::kCoreId).count;
 		const bool partRead = a_in.mmsfUnread || a_in.mmsfLeftOut > 0;
-		if (a_in.mmsfRuns && !found.empty() && !ManifestText::CoreSeen(a_in.mmsf, a_in.core) && (coreCopies > 0 || !partRead)) {
+		if (a_in.mmsfRuns && modInstalled && !ManifestText::CoreSeen(a_in.mmsf, a_in.core) && (coreCopies > 0 || !partRead)) {
 			say(coreCopies == 0 ?
 					std::format("{}'s own MMSF settings file ({}settings.json) is missing, so MMSF cannot check the mods that need it. "
 								"Install {} again.",

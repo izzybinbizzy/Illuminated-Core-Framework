@@ -678,6 +678,17 @@ namespace
 			  ItemAt(plain.problems, 0).starts_with("Mini's Micro-Systems Framework (MMSF) is not loaded."));
 		// with no mod of the core's installed, MMSF missing is no concern of the core's
 		CHECK(Look({ {}, {}, kParts, kCoreNow, kFeatures, {}, false, 0, false, {}, false, false }).problems.empty());
+		// a mod whose only module file is broken is still installed: MMSF missing is named beside the broken file, and with MMSF
+		// running the core's own MMSF file missing is named too
+		{
+			const std::vector<File> brokenOnly{ { "broken.json", "{" } };
+			const auto              noMmsfBroken = Look({ brokenOnly, {}, kParts, kCoreNow, kFeatures, {}, false, 0, false, {}, false, false });
+			CHECK(noMmsfBroken.problems.size() == 2 && noMmsfBroken.rows.empty() &&
+				  std::ranges::count_if(noMmsfBroken.problems, [](const std::string& a_l) { return a_l.starts_with("Mini's Micro-Systems Framework (MMSF) is not loaded."); }) == 1 &&
+				  std::ranges::count(noMmsfBroken.problems, std::string("\"broken.json\" is left out: the file is not one { } of settings.")) == 1);
+			const auto ownMissing = Look({ brokenOnly, {}, kParts, kCoreNow, kFeatures, {}, false, 0, false, {}, false, true });
+			CHECK(std::ranges::count_if(ownMissing.problems, [](const std::string& a_l) { return a_l.find("own MMSF settings file") != std::string::npos; }) == 1);
+		}
 
 		// a version from before the core: its plugin still loaded keeps that part off; its data alone is named
 		constexpr std::array<Old, 2> kOld{ { { "wards", "Dynamic Wards", "DynamicWards.dll", true },
