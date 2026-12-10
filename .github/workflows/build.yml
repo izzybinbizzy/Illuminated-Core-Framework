@@ -1,13 +1,13 @@
 # Build: every push to main and every pull request compiles the plugin with MSVC on Windows (build.bat, CommonLib at the
-# pinned commit), runs its off-game tests and checks the DLL from outside. Docs-only changes skip it.
+# pinned commit), runs its off-game tests and checks the DLL from outside. Changes to docs or workflows alone skip it.
 name: Build
 
 on:
   push:
     branches: [main]
-    paths-ignore: ["**/*.md"]
+    paths-ignore: ["**/*.md", ".github/**"]
   pull_request:
-    paths-ignore: ["**/*.md"]
+    paths-ignore: ["**/*.md", ".github/**"]
   workflow_dispatch:
 
 concurrency:
